@@ -1,8 +1,8 @@
 -- Schema do piloto salão (facin.app) — Hono + D1.
 --
 -- Domínio (da base Studio OS, MIT, adaptado): servicos com capacidade e
--- lista de espera, pacotes de servicos (créditos), assinaturas (ilimitado ou
--- N servicos/mês), profissionais, clientes, produtos. Um agendamento reserva UM
+-- lista de espera, pacotes de servicos (créditos), profissionais, clientes,
+-- produtos. Um agendamento reserva UM
 -- serviço (tipo) num horário, com um profissional.
 --
 -- Todo tenant (salão) vive no mesmo D1 do produto; TODA tabela carrega
@@ -53,10 +53,6 @@ CREATE TABLE IF NOT EXISTS configuracoes (
   retorno_dias INTEGER NOT NULL DEFAULT 30,
   sinal_tipo TEXT NOT NULL DEFAULT 'nenhum',
   sinal_valor REAL NOT NULL DEFAULT 0,
-  assinatura_nome TEXT NOT NULL DEFAULT '',
-  assinatura_preco REAL NOT NULL DEFAULT 0,
-  assinatura_servicos_mes INTEGER NOT NULL DEFAULT 0,
-  assinatura_ativo INTEGER NOT NULL DEFAULT 0,
   updated_at TEXT DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_configuracoes_tenant ON configuracoes(tenant_id);
@@ -102,8 +98,6 @@ CREATE TABLE IF NOT EXISTS clientes (
   email TEXT NOT NULL DEFAULT '',
   phone TEXT NOT NULL DEFAULT '',
   nao_receber_whatsapp INTEGER NOT NULL DEFAULT 0,
-  assinante INTEGER NOT NULL DEFAULT 0,
-  assinatura_desde TEXT DEFAULT '',
   created_at TEXT DEFAULT (datetime('now')),
   updated_at TEXT DEFAULT (datetime('now'))
 );
@@ -146,28 +140,6 @@ CREATE TABLE IF NOT EXISTS pacotes_clientes (
   created_at TEXT DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_pacotes_clientes_tenant ON pacotes_clientes(tenant_id, cliente_id);
-CREATE TABLE IF NOT EXISTS assinaturas (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  tenant_id TEXT NOT NULL DEFAULT 'default',
-  cliente_id INTEGER NOT NULL REFERENCES clientes(id) ON DELETE CASCADE,
-  servicos_mes INTEGER NOT NULL DEFAULT 0,
-  preco_mensal REAL NOT NULL DEFAULT 0,
-  inicio TEXT NOT NULL DEFAULT (date('now')),
-  ativa INTEGER NOT NULL DEFAULT 1,
-  created_at TEXT DEFAULT (datetime('now')),
-  updated_at TEXT DEFAULT (datetime('now'))
-);
-CREATE INDEX IF NOT EXISTS idx_assinaturas_tenant ON assinaturas(tenant_id, cliente_id);
-CREATE TABLE IF NOT EXISTS assinatura_pagamentos (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  tenant_id TEXT NOT NULL DEFAULT 'default',
-  cliente_id INTEGER NOT NULL REFERENCES clientes(id) ON DELETE CASCADE,
-  mes TEXT NOT NULL DEFAULT '',
-  valor REAL NOT NULL DEFAULT 0,
-  forma_pagamento TEXT NOT NULL DEFAULT '',
-  created_at TEXT DEFAULT (datetime('now'))
-);
-CREATE INDEX IF NOT EXISTS idx_assinatura_pagamentos_tenant ON assinatura_pagamentos(tenant_id, cliente_id);
 CREATE TABLE IF NOT EXISTS agendamentos (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   tenant_id TEXT NOT NULL DEFAULT 'default',

@@ -146,7 +146,6 @@ export function Agendar() {
           )}
           <p style={{ margin: "8px 0 0", color: "#4A4640" }}>
             {sucesso.credito_origem === "pacote" && "Pago com o seu pacote de serviços."}
-            {sucesso.credito_origem === "assinatura" && "Pago com a sua assinatura."}
             {sucesso.credito_origem === "avulso" && `Total: ${formatBRL(sucesso.total)} — pague no salão.`}
           </p>
         </div>

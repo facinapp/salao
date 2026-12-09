@@ -1,6 +1,6 @@
 /**
  * Rotas do dono — painel, PIN, agendamentos, cadastros, pacotes,
- * assinaturas, produtos e caixa.
+ * produtos e caixa.
  *
  * O PIN (setup/login/status) é público por necessidade; o resto passa
  * pela guarda do index.ts e exige login (Access, PIN ou modo piloto).
@@ -300,13 +300,13 @@ function crud(table: string, cols: string[], required: string[], defaults: Recor
   return r;
 }
 
-ownerRoutes.route("/api/owner/clientes", crud("clientes", ["name", "email", "phone", "nao_receber_whatsapp", "assinante", "assinatura_desde"], ["name", "phone"], { email: "", nao_receber_whatsapp: 0, assinante: 0, assinatura_desde: "" }));
+ownerRoutes.route("/api/owner/clientes", crud("clientes", ["name", "email", "phone", "nao_receber_whatsapp"], ["name", "phone"], { email: "", nao_receber_whatsapp: 0 }));
 ownerRoutes.route("/api/owner/profissionais", crud("profissionais", ["name", "email", "title", "color", "comissao_percent"], ["name"], { email: "", title: "", color: "#12663D", comissao_percent: 0 }));
 ownerRoutes.route("/api/owner/servicos", crud("servicos", ["name", "description", "duration", "price", "capacidade", "color", "category"], ["name"], { description: "", color: "#12663D", category: "serviço" }));
 ownerRoutes.route("/api/owner/produtos", crud("produtos", ["name", "brand", "category", "price", "cost", "stock"], ["name"], { brand: "", category: "", price: 0, cost: 0, stock: 0 }));
 ownerRoutes.route("/api/owner/pacotes", crud("pacotes", ["nome", "servicos_inclusos", "preco", "validade_dias", "ativo"], ["nome"], { preco: 0, validade_dias: 30, ativo: 1 }));
 
-/* ---------- Pacotes e assinaturas do cliente ---------- */
+/* ---------- Pacotes do cliente ---------- */
 
 ownerRoutes.post("/api/owner/clientes/:id/pacote", async (c) => {
   if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
@@ -342,61 +342,6 @@ ownerRoutes.get("/api/owner/clientes/:id/pacotes", async (c) => {
     [tenant, Number(c.req.param("id"))],
   );
   return c.json({ pacotes: rows });
-});
-
-ownerRoutes.post("/api/owner/clientes/:id/assinatura", async (c) => {
-  if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
-  const tenant = tenantId(c);
-  const clienteId = Number(c.req.param("id"));
-  const body = await c.req.json().catch(() => null) as { servicos_mes?: number; preco_mensal?: number } | null;
-  const servicosMes = Number(body?.servicos_mes ?? 0);
-  const preco = Number(body?.preco_mensal ?? 0);
-  if (!Number.isInteger(servicosMes) || servicosMes < 0) return c.json({ error: "Serviços por mês inválidas." }, 400);
-  if (!(preco >= 0)) return c.json({ error: "Preço inválido." }, 400);
-  const cliente = await get<{ id: number }>("SELECT id FROM clientes WHERE id = ? AND tenant_id = ?", [clienteId, tenant]);
-  if (!cliente) return c.json({ error: "Cliente não encontrado." }, 404);
-  await run(
-    "UPDATE assinaturas SET ativa = 0 WHERE tenant_id = ? AND cliente_id = ?", [tenant, clienteId],
-  );
-  await run(
-    "INSERT INTO assinaturas (tenant_id, cliente_id, servicos_mes, preco_mensal, inicio, ativa) VALUES (?, ?, ?, ?, ?, 1)",
-    [tenant, clienteId, servicosMes, preco, todayISO()],
-  );
-  await run(
-    "UPDATE clientes SET assinante = 1, assinatura_desde = ? WHERE id = ? AND tenant_id = ?",
-    [todayISO(), clienteId, tenant],
-  );
-  return c.json({ ok: true }, 201);
-});
-
-ownerRoutes.get("/api/owner/clientes/:id/assinatura", async (c) => {
-  if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
-  const tenant = tenantId(c);
-  const row = await get(
-    "SELECT * FROM assinaturas WHERE tenant_id = ? AND cliente_id = ? AND ativa = 1 ORDER BY inicio DESC LIMIT 1",
-    [tenant, Number(c.req.param("id"))],
-  );
-  return c.json({ assinatura: row ?? null });
-});
-
-ownerRoutes.post("/api/owner/clientes/:id/assinatura-pagamento", async (c) => {
-  if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
-  const tenant = tenantId(c);
-  const clienteId = Number(c.req.param("id"));
-  const body = await c.req.json().catch(() => null) as { mes?: string; valor?: number; forma_pagamento?: string } | null;
-  const mes = String(body?.mes ?? "");
-  const valor = Number(body?.valor ?? 0);
-  const forma = String(body?.forma_pagamento ?? "").trim();
-  if (!/^\d{4}-\d{2}$/.test(mes)) return c.json({ error: "Mês inválido (AAAA-MM)." }, 400);
-  if (!(valor > 0)) return c.json({ error: "Valor inválido." }, 400);
-  if (!forma) return c.json({ error: "Informe a forma de pagamento." }, 400);
-  const cliente = await get<{ id: number }>("SELECT id FROM clientes WHERE id = ? AND tenant_id = ?", [clienteId, tenant]);
-  if (!cliente) return c.json({ error: "Cliente não encontrado." }, 404);
-  await run(
-    "INSERT INTO assinatura_pagamentos (tenant_id, cliente_id, mes, valor, forma_pagamento) VALUES (?, ?, ?, ?, ?)",
-    [tenant, clienteId, mes, valor, forma],
-  );
-  return c.json({ ok: true }, 201);
 });
 
 ownerRoutes.post("/api/owner/clientes/:id/opt-out", async (c) => {

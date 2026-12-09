@@ -141,44 +141,6 @@ test("fase3: pacote dá crédito — agendamento com pacote custa R$ 0 e gasta 1
   assert.equal(depois.body.pacotes[0].creditos_restantes, 4);
 });
 
-test("fase3: assinatura ativa cobre o serviço; pagamento mensal é registrado", async () => {
-  const { req } = setup();
-  const date = nextWorkday();
-  const booked = await req("/api/public/agendamentos", {
-    method: "POST",
-    body: JSON.stringify({
-      nome: "Cliente Assinatura", telefone: "(81) 99999-3333", servico_id: 1, profissional_id: 1,
-      data: date, hora: "08:00", termo_aceito: true,
-    }),
-  });
-  const clienteId = booked.body.booking.cliente_id as number;
-  const ass = await req(`/api/owner/clientes/${clienteId}/assinatura`, {
-    method: "POST",
-    body: JSON.stringify({ servicos_mes: 8, preco_mensal: 260 }),
-  });
-  assert.equal(ass.res.status, 201);
-  const comAssinatura = await req("/api/public/agendamentos", {
-    method: "POST",
-    body: JSON.stringify({
-      nome: "Cliente Assinatura", telefone: "(81) 99999-3333", servico_id: 1, profissional_id: 1,
-      data: date, hora: "09:30", termo_aceito: true,
-    }),
-  });
-  assert.equal(comAssinatura.res.status, 201);
-  assert.equal(comAssinatura.body.credito_origem, "assinatura");
-  assert.equal(comAssinatura.body.total, 0);
-  const pag = await req(`/api/owner/clientes/${clienteId}/assinatura-pagamento`, {
-    method: "POST",
-    body: JSON.stringify({ mes: date.slice(0, 7), valor: 260, forma_pagamento: "pix" }),
-  });
-  assert.equal(pag.res.status, 201);
-  const pagBad = await req(`/api/owner/clientes/${clienteId}/assinatura-pagamento`, {
-    method: "POST",
-    body: JSON.stringify({ mes: "janeiro", valor: 260, forma_pagamento: "pix" }),
-  });
-  assert.equal(pagBad.res.status, 400);
-});
-
 test("fase3: sinal fixo sem Pix configurado fica isento; com sinal, a fila é gerada", async () => {
   const { req } = setup();
   await req("/api/settings", {

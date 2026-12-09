@@ -430,7 +430,6 @@ function ClientesTab() {
   const [clientes, setClientes] = useState<Cliente[]>([]);
   const [selecionado, setSelecionado] = useState<Cliente | null>(null);
   const [pacotesCliente, setPacotesCliente] = useState<Array<{ pacote_nome: string; creditos_restantes: number; valido_ate: string }>>([]);
-  const [assinatura, setAssinatura] = useState<null | { servicos_mes: number; preco_mensal: number; inicio: string }>(null);
   const [erro, setErro] = useState("");
 
   async function carregar() {
@@ -449,8 +448,6 @@ function ClientesTab() {
     try {
       const p = await api<{ pacotes: typeof pacotesCliente }>("GET", `/api/owner/clientes/${a.id}/pacotes`);
       setPacotesCliente(p.pacotes);
-      const s = await api<{ assinatura: typeof assinatura }>("GET", `/api/owner/clientes/${a.id}/assinatura`);
-      setAssinatura(s.assinatura);
     } catch (e) {
       setErro((e as Error).message);
     }
@@ -470,7 +467,6 @@ function ClientesTab() {
         >
           <p style={{ margin: 0, fontWeight: 600 }}>{a.name}</p>
           <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>{a.phone}</p>
-          {a.assinante === 1 && <span class="pill" style={{ background: "#E3F1EA", color: "#0D4F2F", marginTop: 8 }}>Assinante</span>}
         </button>
       ))}
 
@@ -485,14 +481,6 @@ function ClientesTab() {
               {p.pacote_nome} · {p.creditos_restantes} creditos · valido ate {formatDateInput(p.valido_ate)}
             </p>
           ))}
-          <h3 style={{ fontSize: 16, margin: "16px 0 8px" }}>Assinatura</h3>
-          {assinatura ? (
-            <p style={{ margin: "4px 0", color: "#4A4640", fontSize: 14 }}>
-              {assinatura.servicos_mes === 0 ? "Ilimitada" : `${assinatura.servicos_mes} servicos/mês`} · {formatBRL(assinatura.preco_mensal)}/mes · desde {formatDateInput(assinatura.inicio)}
-            </p>
-          ) : (
-            <p style={{ color: "#57534C", fontSize: 14 }}>Sem assinatura ativa.</p>
-          )}
           <button
             style={{ background: "none", border: "none", color: "#12663D", fontWeight: 600, padding: "12px 0 0", cursor: "pointer" }}
             onClick={() => setSelecionado(null)}

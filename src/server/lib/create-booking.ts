@@ -5,7 +5,7 @@
  * responsabilidade aceito. Resolve o cliente pelo telefone (cria quando não
  * existe). Verifica capacidade do servico: turma cheia -> lista de espera.
  * Resolve o pagamento do servico, nesta ordem: crédito de pacote válido ->
- * assinatura ativa com servicos no mês -> avulso (preço do servico). Sinal via
+ * avulso (preço do servico). Sinal via
  * Pix conforme as configurações (sem FACIN_PIX_CHAVE, o agendamento segue
  * com sinal_status=isento).
  */
@@ -14,7 +14,7 @@ import { digitsOnly, isValidDateBR, isValidTimeBR, isValidPhoneBR, minutesToTime
 import { nextBookingIdentifier } from "./identifiers.ts";
 import { getSettings, horarioDoDia, isFolga, type Settings } from "./settings.ts";
 import { vagasOcupadas } from "./bookings.ts";
-import { calcularSinal, mesDe } from "./retencao.ts";
+import { calcularSinal } from "./retencao.ts";
 import { buildPixPayload } from "./pix.ts";
 
 export interface CreateBookingInput {
@@ -66,17 +66,6 @@ export function isPastDateTime(dateISO: string, timeHHMM: string, now: Date): bo
   return slot.getTime() < now.getTime();
 }
 
-/** Quantos servicos o cliente já usou da assinatura neste mês. */
-async function assinaturaUsoNoMes(tenant: string, clienteId: number, mes: string): Promise<number> {
-  const row = await get<{ count: number }>(
-    `SELECT COUNT(*) as count FROM agendamentos
-     WHERE tenant_id = ? AND cliente_id = ? AND credito_origem = 'assinatura'
-       AND status IN ('agendado', 'confirmado', 'concluido') AND substr(scheduled_date, 1, 7) = ?`,
-    [tenant, clienteId, mes],
-  );
-  return row?.count ?? 0;
-}
-
 /** Pacote válido do cliente com créditos (o mais antigo primeiro). */
 async function pacoteComCredito(tenant: string, clienteId: number, hojeISO: string): Promise<{ id: number; creditos_restantes: number } | null> {
   const rows = await query<{ id: number; creditos_restantes: number }>(
@@ -86,20 +75,6 @@ async function pacoteComCredito(tenant: string, clienteId: number, hojeISO: stri
     [tenant, clienteId, hojeISO],
   );
   return rows[0] ?? null;
-}
-
-/** Assinatura ativa do cliente com servicos restantes no mês. */
-async function assinaturaComServicos(tenant: string, clienteId: number, mes: string): Promise<{ id: number; servicos_mes: number } | null> {
-  const rows = await query<{ id: number; servicos_mes: number }>(
-    `SELECT id, servicos_mes FROM assinaturas
-     WHERE tenant_id = ? AND cliente_id = ? AND ativa = 1 ORDER BY inicio DESC LIMIT 1`,
-    [tenant, clienteId],
-  );
-  const assinatura = rows[0];
-  if (!assinatura) return null;
-  if (assinatura.servicos_mes === 0) return assinatura;
-  const usados = await assinaturaUsoNoMes(tenant, clienteId, mes);
-  return usados < assinatura.servicos_mes ? assinatura : null;
 }
 
 export async function createBooking(
@@ -153,8 +128,8 @@ export async function createBooking(
     return { ok: false, error: `Agende com pelo menos ${settings.antecedencia_minima_min} min de antecedência.` };
   }
 
-  let cliente = await get<{ id: number; name: string; assinante: number }>(
-    "SELECT id, name, assinante FROM clientes WHERE tenant_id = ? AND phone = ?",
+  let cliente = await get<{ id: number; name: string }>(
+    "SELECT id, name FROM clientes WHERE tenant_id = ? AND phone = ?",
     [tenant, telefone],
   );
   if (!cliente) {
@@ -162,7 +137,7 @@ export async function createBooking(
       "INSERT INTO clientes (tenant_id, name, email, phone) VALUES (?, ?, ?, ?)",
       [tenant, nome, (input.email ?? "").trim(), telefone],
     );
-    cliente = { id: Number(res.lastInsertRowid), name: nome, assinante: 0 };
+    cliente = { id: Number(res.lastInsertRowid), name: nome };
   } else if (cliente.name !== nome) {
     await run("UPDATE clientes SET name = ? WHERE id = ? AND tenant_id = ?", [nome, cliente.id, tenant]);
   }
@@ -171,7 +146,6 @@ export async function createBooking(
   const listaEspera = ocupadas >= servico.capacidade;
 
   const hojeISO = now.toISOString().slice(0, 10);
-  const mes = mesDe(input.data);
   let creditoOrigem = "avulso";
   let total = servico.price;
   let pacoteUsado: { id: number; creditos_restantes: number } | null = null;
@@ -180,12 +154,6 @@ export async function createBooking(
     if (pacoteUsado) {
       creditoOrigem = "pacote";
       total = 0;
-    } else {
-      const assinatura = await assinaturaComServicos(tenant, cliente.id, mes);
-      if (assinatura) {
-        creditoOrigem = "assinatura";
-        total = 0;
-      }
     }
   }
 
@@ -231,7 +199,7 @@ export async function createBooking(
   };
 }
 
-/** Cancela um agendamento e devolve o crédito (pacote ou assinatura). */
+/** Cancela um agendamento e devolve o crédito do pacote. */
 export async function cancelBooking(tenant: string, bookingId: number): Promise<boolean> {
   const booking = await get<{ id: number; status: string; credito_origem: string; cliente_id: number; servico_id: number; profissional_id: number; scheduled_date: string; start_time: string }>(
     "SELECT id, status, credito_origem, cliente_id, servico_id, profissional_id, scheduled_date, start_time FROM agendamentos WHERE id = ? AND tenant_id = ?",

@@ -35,11 +35,6 @@ export interface Settings {
   /** Sinal via Pix: nenhum | fixo (R$) | percentual do total. */
   sinal_tipo: SinalTipo;
   sinal_valor: number;
-  /** Assinatura do salão (mínimo): nome, preço mensal e servicos inclusas. */
-  assinatura_nome: string;
-  assinatura_preco: number;
-  assinatura_servicos_mes: number;
-  assinatura_ativo: boolean;
 }
 
 export const DIAS_SEMANA = [
@@ -69,10 +64,6 @@ export function defaultSettings(): Settings {
     retorno_dias: 30,
     sinal_tipo: "nenhum",
     sinal_valor: 0,
-    assinatura_nome: "",
-    assinatura_preco: 0,
-    assinatura_servicos_mes: 0,
-    assinatura_ativo: false,
   };
 }
 
@@ -112,9 +103,8 @@ export async function getSettings(tenant: string): Promise<Settings> {
     nome: string; whatsapp: string; endereco: string;
     antecedencia_minima_min: number; intervalo_min: number; horarios: string;
     lembrete_janelas: string; retorno_dias: number; sinal_tipo: string;
-    sinal_valor: number; assinatura_nome: string; assinatura_preco: number;
-    assinatura_servicos_mes: number; assinatura_ativo: number;
-  }>("SELECT nome, whatsapp, endereco, antecedencia_minima_min, intervalo_min, horarios, lembrete_janelas, retorno_dias, sinal_tipo, sinal_valor, assinatura_nome, assinatura_preco, assinatura_servicos_mes, assinatura_ativo FROM configuracoes WHERE tenant_id = ?", [tenant])
+    sinal_valor: number;
+  }>("SELECT nome, whatsapp, endereco, antecedencia_minima_min, intervalo_min, horarios, lembrete_janelas, retorno_dias, sinal_tipo, sinal_valor FROM configuracoes WHERE tenant_id = ?", [tenant])
     .catch(() => null);
   if (!row) return defaultSettings();
   const parsed = parseHorarios(safeJson(row.horarios));
@@ -131,10 +121,6 @@ export async function getSettings(tenant: string): Promise<Settings> {
     retorno_dias: Number.isFinite(row.retorno_dias) && row.retorno_dias > 0 ? row.retorno_dias : base.retorno_dias,
     sinal_tipo: parseSinalTipo(row.sinal_tipo) ?? base.sinal_tipo,
     sinal_valor: Number.isFinite(row.sinal_valor) && row.sinal_valor >= 0 ? row.sinal_valor : 0,
-    assinatura_nome: row.assinatura_nome ?? "",
-    assinatura_preco: Number.isFinite(row.assinatura_preco) && row.assinatura_preco >= 0 ? row.assinatura_preco : 0,
-    assinatura_servicos_mes: Number.isFinite(row.assinatura_servicos_mes) && row.assinatura_servicos_mes >= 0 ? row.assinatura_servicos_mes : 0,
-    assinatura_ativo: Number(row.assinatura_ativo) === 1,
   };
 }
 
@@ -148,22 +134,19 @@ function safeJson(text: string): unknown {
 
 export async function saveSettings(tenant: string, settings: Settings): Promise<void> {
   await run(
-    `INSERT INTO configuracoes (tenant_id, nome, whatsapp, endereco, antecedencia_minima_min, intervalo_min, horarios, lembrete_janelas, retorno_dias, sinal_tipo, sinal_valor, assinatura_nome, assinatura_preco, assinatura_servicos_mes, assinatura_ativo, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+    `INSERT INTO configuracoes (tenant_id, nome, whatsapp, endereco, antecedencia_minima_min, intervalo_min, horarios, lembrete_janelas, retorno_dias, sinal_tipo, sinal_valor, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
      ON CONFLICT(tenant_id) DO UPDATE SET
        nome = excluded.nome, whatsapp = excluded.whatsapp, endereco = excluded.endereco,
        antecedencia_minima_min = excluded.antecedencia_minima_min,
        intervalo_min = excluded.intervalo_min, horarios = excluded.horarios,
        lembrete_janelas = excluded.lembrete_janelas, retorno_dias = excluded.retorno_dias,
        sinal_tipo = excluded.sinal_tipo, sinal_valor = excluded.sinal_valor,
-       assinatura_nome = excluded.assinatura_nome, assinatura_preco = excluded.assinatura_preco,
-       assinatura_servicos_mes = excluded.assinatura_servicos_mes, assinatura_ativo = excluded.assinatura_ativo,
        updated_at = datetime('now')`,
     [tenant, settings.nome, settings.whatsapp, settings.endereco,
      settings.antecedencia_minima_min, settings.intervalo_min, JSON.stringify(settings.horarios),
      JSON.stringify(settings.lembrete_janelas), settings.retorno_dias, settings.sinal_tipo,
-     settings.sinal_valor, settings.assinatura_nome, settings.assinatura_preco,
-     settings.assinatura_servicos_mes, settings.assinatura_ativo ? 1 : 0],
+     settings.sinal_valor],
   );
 }
 

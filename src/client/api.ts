@@ -68,8 +68,6 @@ export interface Cliente {
   email: string;
   phone: string;
   nao_receber_whatsapp?: number;
-  assinante?: number;
-  assinatura_desde?: string;
 }
 
 export interface Produto {

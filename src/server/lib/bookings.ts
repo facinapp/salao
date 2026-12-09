@@ -5,7 +5,7 @@
  *          agendado -> lista_espera -> agendado (vaga abriu).
  *          agendado/confirmado/lista_espera -> cancelado.
  * Concluir exige forma de pagamento e trava a comissão do profissional.
- * Cancelar devolve o crédito do pacote ou da assinatura.
+ * Cancelar devolve o crédito do pacote.
  */
 import { get, query, run } from "../db.ts";
 import { formatBRL } from "../../shared/format.ts";

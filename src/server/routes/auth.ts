@@ -188,7 +188,7 @@ authRoutes.post("/api/auth/slug", async (c) => {
   if (taken) return c.json({ error: "Este endereço já está em uso." }, 409);
   await run("UPDATE tenants SET tenant_id = ? WHERE tenant_id = ?", [slug, tenant]);
   await run("UPDATE tenant_contas SET tenant_id = ? WHERE tenant_id = ?", [slug, tenant]);
-  for (const table of ["profissionais", "folgas_profissional", "servicos", "clientes", "produtos", "pacotes", "pacotes_clientes", "assinaturas", "assinatura_pagamentos", "agendamentos", "agendamento_produtos", "lembretes_fila", "mensagens_agendadas", "mensagem_envios", "configuracoes", "owner_auth"]) {
+  for (const table of ["profissionais", "folgas_profissional", "servicos", "clientes", "produtos", "pacotes", "pacotes_clientes", "agendamentos", "agendamento_produtos", "lembretes_fila", "mensagens_agendadas", "mensagem_envios", "configuracoes", "owner_auth"]) {
     await run(`UPDATE ${table} SET tenant_id = ? WHERE tenant_id = ?`, [slug, tenant]).catch(() => null);
   }
   return c.json({ ok: true, tenant: slug });
