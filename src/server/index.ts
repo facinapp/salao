@@ -39,6 +39,7 @@ const ABERTO = [
   "/api/auth/google/cadastro",
   "/api/auth/access/token",
   "/api/auth/access/cadastro",
+  "/api/auth/recuperar",
   "/api/owner/login",
   "/api/owner/setup",
   "/api/owner/status",
@@ -62,10 +63,10 @@ export function createApp(): Hono<Env> {
   });
 
   // Guarda do dono: TUDO em /api/* exige login do dono, EXCETO a agenda
-  // pública, o status e as entradas de login/cadastro. /api/owner/* é
-  // estrito: com o Access configurado, só o JWT do Access entra; sem
-  // Access, só o token do PIN. As demais rotas do dono usam requireOwner
-  // (modo piloto aberto até o PIN existir). A landing, a /agendar, a
+  // pública, o status e as entradas de login/cadastro/recuperação.
+  // /api/owner/* aceita o JWT do Access OU o token da conta/PIN do
+  // tenant. Com o Access configurado, sem credencial válida, 401.
+  // As demais rotas do dono usam requireOwner. A landing, a /agendar, a
   // /p/<slug> e a /privacidade NUNCA passam por aqui.
   app.use("/api/*", async (c, next) => {
     const path: string = c.req.path || "";

@@ -14,9 +14,12 @@
  * Com CF_ACCESS_AUD="PREENCHER_APOS_ACCESS" (placeholder, aplicação
  * ainda não criada), o Access conta como não configurado.
  *
- * `requireOwnerStrict` é para as rotas do dono mais sensíveis
- * (`/api/owner/*`): com o Access configurado, só o JWT do Access entra;
- * sem Access configurado, só o token do PIN entra. Nunca modo piloto.
+ * `requireOwnerStrict` guarda `/api/owner/*`. Com o Access configurado,
+ * entra QUALQUER credencial válida: o JWT do Access OU o token da conta
+ * ou do PIN, assinado com o `jwt_secret` da linha `owner_auth` do tenant
+ * resolvido. Sem credencial válida, devolve null (a rota responde 401).
+ * Nunca abre o painel só porque o Access está ligado. O tenant gravado
+ * no token tem de ser o tenant do pedido.
  */
 import { get, run } from "../db.ts";
 import { signOwnerToken, verifyOwnerToken, hashPin, verifyPin, isValidPin } from "./owner-crypto.ts";
@@ -153,12 +156,43 @@ export async function requireOwner(
 }
 
 /**
- * Guarda estrita, para as rotas que a aplicação Access cobre
- * (`/api/owner/*`): com o Access configurado, só o JWT do Access entra —
- * o edge garante o header `CF-Access-JWT-Assertion` nesses caminhos
- * para quem passou pelo login. Sem Access configurado, vale o mesmo
- * que verifyOwner: token do PIN quando há PIN, modo piloto aberto
- * quando não há PIN nem Access (mesma semântica da mecânica).
+ * Confere o Bearer da conta ou do PIN contra o segredo do tenant resolvido.
+ * O segredo canônico é o `jwt_secret` da linha `owner_auth`. O segredo de
+ * ambiente entra só como o mesmo caminho que assina o PIN quando
+ * `FACIN_JWT_SECRET` está definido. Token de outro tenant não passa:
+ * a assinatura é do segredo deste tenant e o claim `tenant` tem de bater.
+ */
+async function ownerTokenClaims(
+  c: { env?: Record<string, unknown>; req?: { header?: (name: string) => string | undefined } },
+  tenant: string,
+): Promise<OwnerClaims | null> {
+  const auth = c.req?.header?.("authorization") ?? "";
+  const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+  if (!token) return null;
+  const row = await getOwnerAuth(tenant);
+  const secrets: string[] = [];
+  if (row?.jwt_secret) secrets.push(row.jwt_secret);
+  const env = envSecret(c);
+  if (env && !secrets.includes(env)) secrets.push(env);
+  const pin = envPin(c);
+  if (pin) {
+    const derived = `facin:${tenant}:${pin}`;
+    if (!secrets.includes(derived)) secrets.push(derived);
+  }
+  for (const secret of secrets) {
+    if (await verifyOwnerToken(token, secret, tenant)) return { tenant, iss: "pin" };
+  }
+  return null;
+}
+
+/**
+ * Guarda das rotas `/api/owner/*`.
+ * Aceita o JWT do Access válido OU o token da conta/PIN do tenant.
+ * Com o Access configurado, sem uma dessas credenciais, devolve null.
+ * Não há modo aberto nesse caso: o portão do Access protege as páginas,
+ * e quem autoriza a API é o login do próprio salão.
+ * Sem Access configurado, segue o caminho já testado do piloto
+ * (token do PIN quando há PIN; aberto só enquanto ninguém criou PIN).
  */
 export async function requireOwnerStrict(
   c: { env?: Record<string, unknown>; req?: { header?: (name: string) => string | undefined } },
@@ -166,6 +200,8 @@ export async function requireOwnerStrict(
   const tenant = tenantId(c);
   const access = await verifyAccessRequest(c);
   if (access) return { tenant, email: access.email, iss: access.iss };
+  const fromToken = await ownerTokenClaims(c, tenant);
+  if (fromToken) return fromToken;
   if (accessConfigured(c)) return null;
   return verifyOwner(c);
 }

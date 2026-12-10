@@ -129,7 +129,7 @@ export function Agendar() {
       <div style={{ maxWidth: 480, margin: "0 auto", padding: "20px" }}>
         <p style={{ fontWeight: 700, fontSize: 28, color: "#12663D", margin: "24px 0 8px" }}>facin</p>
         <h1 style={{ fontSize: 28, margin: "0 0 8px" }}>
-          {sucesso.lista_espera ? "Você entrou na lista de espera" : "Servico marcada"}
+          {sucesso.lista_espera ? "Você entrou na lista de espera" : "Horário reservado"}
         </h1>
         <p style={{ color: "#4A4640", fontSize: 17 }}>
           {sucesso.lista_espera
@@ -146,7 +146,7 @@ export function Agendar() {
           )}
           <p style={{ margin: "8px 0 0", color: "#4A4640" }}>
             {sucesso.credito_origem === "pacote" && "Pago com o seu pacote de serviços."}
-            {sucesso.credito_origem === "avulso" && `Total: ${formatBRL(sucesso.total)} — pague no salão.`}
+            {sucesso.credito_origem === "avulso" && `Total: ${formatBRL(sucesso.total)}. Pague no salão.`}
           </p>
         </div>
         {sucesso.pix_payload && (
@@ -247,7 +247,7 @@ export function Agendar() {
           >
             <option value={0}>Qualquer profissional</option>
             {profissionais.map((p) => (
-              <option key={p.id} value={p.id}>{p.name} — {p.title}</option>
+              <option key={p.id} value={p.id}>{p.name}{p.title ? `, ${p.title}` : ""}</option>
             ))}
           </select>
 

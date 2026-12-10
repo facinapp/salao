@@ -23,7 +23,7 @@ import { Hono } from "hono";
 import { get, run } from "../db.ts";
 import { tenantId, slugifyTenant, isValidTenantSlug } from "../lib/tenancy.ts";
 import { verifyAccessRequest } from "../lib/access.ts";
-import { signOwnerToken, hashPin, verifyPin } from "../lib/owner-crypto.ts";
+import { signOwnerToken, hashPin, verifyPin, isValidPin } from "../lib/owner-crypto.ts";
 import { seedTenant } from "../seed.ts";
 import { getSettings } from "../lib/settings.ts";
 
@@ -114,6 +114,37 @@ authRoutes.post("/api/auth/cadastro", async (c) => {
   await run("UPDATE tenant_contas SET senha_hash = ? WHERE email = ?", [senhaHash, email]);
   const token = await issueToken(tenant, email);
   return c.json({ ok: true, token, tenant }, 201);
+});
+
+authRoutes.post("/api/auth/recuperar", async (c) => {
+  const body = await c.req.json().catch(() => null) as {
+    email?: string; pin?: string; senha?: string;
+  } | null;
+  const email = String(body?.email ?? "").trim().toLowerCase();
+  const pin = String(body?.pin ?? "").trim();
+  const senha = String(body?.senha ?? "");
+  if (!EMAIL_RE.test(email) || !isValidPin(pin) || senha.length < 6) {
+    return c.json({ error: "Informe o e-mail, o PIN do salão e uma senha com pelo menos 6 caracteres." }, 400);
+  }
+  const conta = await get<{ tenant_id: string }>(
+    "SELECT tenant_id FROM tenant_contas WHERE email = ?",
+    [email],
+  ).catch(() => null);
+  if (!conta?.tenant_id) {
+    return c.json({ error: "Não foi possível criar a senha nova. Confira o e-mail e o PIN." }, 401);
+  }
+  const row = await get<{ pin_hash: string }>(
+    "SELECT pin_hash FROM owner_auth WHERE tenant_id = ?",
+    [conta.tenant_id],
+  ).catch(() => null);
+  if (!row?.pin_hash) {
+    return c.json({ error: "Este salão ainda não tem PIN. Entre com a senha ou crie o PIN na primeira visita ao painel." }, 400);
+  }
+  if (!(await verifyPin(pin, row.pin_hash))) {
+    return c.json({ error: "Não foi possível criar a senha nova. Confira o e-mail e o PIN." }, 401);
+  }
+  await run("UPDATE tenant_contas SET senha_hash = ? WHERE email = ?", [await hashPin(senha), email]);
+  return c.json({ ok: true });
 });
 
 authRoutes.post("/api/auth/login", async (c) => {

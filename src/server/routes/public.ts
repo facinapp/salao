@@ -8,7 +8,7 @@
 import { Hono } from "hono";
 import { get, query, run } from "../db.ts";
 import { tenantId } from "../lib/tenancy.ts";
-import { getSettings, horarioDoDia, isFolga } from "../lib/settings.ts";
+import { getSettings, horarioDoDia, isFolga, fichaDoTenant, nomeVisivel } from "../lib/settings.ts";
 import { createBooking, cancelBooking } from "../lib/create-booking.ts";
 import { getBookingByIdentifier, vagasOcupadas, promoverListaEspera, listBookingsForCliente } from "../lib/bookings.ts";
 import { carregarAgendamentoFila, gerarFilaParaAgendamento, limparFilaPendente } from "../lib/lembretes.ts";
@@ -25,12 +25,13 @@ publicRoutes.get("/api/public/loja", async (c) => {
   await ensureSeeded();
   const tenant = tenantId(c);
   const settings = await getSettings(tenant);
-  const shopName = (c.env?.FACIN_SHOP_NAME as string) || settings.nome || "Salão Piloto";
+  const ficha = await fichaDoTenant(tenant);
+  const nome = await nomeVisivel(tenant, settings.nome, (c.env?.FACIN_SHOP_NAME as string) || "");
   return c.json({
     tenant,
-    nome: settings.nome || shopName,
-    whatsapp: settings.whatsapp,
-    endereco: settings.endereco,
+    nome,
+    whatsapp: settings.whatsapp.trim() || ficha.whatsapp,
+    endereco: settings.endereco.trim(),
     horarios: settings.horarios,
     pix: {
       configurado: Boolean(c.env?.FACIN_PIX_CHAVE && c.env?.FACIN_PIX_NOME && c.env?.FACIN_PIX_CIDADE),
@@ -268,12 +269,13 @@ publicRoutes.post("/api/public/agendamentos/:id/remarcar", async (c) => {
 publicRoutes.get("/api/public/auth-config", async (c) => {
   const tenant = tenantId(c);
   const settings = await getSettings(tenant);
+  const shopName = await nomeVisivel(tenant, settings.nome, (c.env?.FACIN_SHOP_NAME as string) || "");
   return c.json({
     tenant,
     google: true,
     emailSenha: true,
     pin: true,
-    shopName: settings.nome || (c.env?.FACIN_SHOP_NAME as string) || "Salão Piloto",
+    shopName,
   });
 });
 

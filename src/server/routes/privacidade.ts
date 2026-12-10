@@ -43,7 +43,7 @@ export const PRIVACIDADE_HTML = `<!doctype html>
 <main>
   <p class="marca">facin.app</p>
   <h1>Política de Privacidade</h1>
-  <p>salao.facin.app é a plataforma de agendamento e gestão para salões de beleza e estética.</p>
+  <p>Esta página explica como o salão trata os dados de quem agenda um horário e de quem cuida da agenda.</p>
 
   <h2>Dados que coletamos</h2>
   <ul>
@@ -64,7 +64,7 @@ export const PRIVACIDADE_HTML = `<!doctype html>
   <p><a href="mailto:usefacin@gmail.com">usefacin@gmail.com</a></p>
 
   <p><a class="voltar" href="/">← Voltar para o agendamento</a></p>
-  <footer>salao.facin.app. Agendamento e gestão para salões de beleza e estética.</footer>
+  <footer>Horários e serviços do salão, no celular.</footer>
 </main>
 </body>
 </html>`;

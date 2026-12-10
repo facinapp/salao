@@ -16,6 +16,7 @@ export function setToken(token: string | null, tenant?: string): void {
     if (token) localStorage.setItem(TOKEN_KEY, token);
     else localStorage.removeItem(TOKEN_KEY);
     if (tenant) localStorage.setItem(TENANT_KEY, tenant);
+    else if (!token) localStorage.removeItem(TENANT_KEY);
   } catch { /* sem storage — segue sem sessão */ }
 }
 
@@ -27,19 +28,47 @@ export function getTenant(): string | null {
   }
 }
 
+function pareceIngles(texto: string): boolean {
+  return /^(failed to fetch|network\s*error|internal server error|unauthorized|not found|bad request|forbidden|error\b)/i.test(texto)
+    || /\b(failed to fetch|unauthorized|not found|internal server error)\b/i.test(texto);
+}
+
+function textoDoServidor(status: number, data: unknown): string {
+  const raw = typeof (data as { error?: unknown })?.error === "string"
+    ? (data as { error: string }).error.trim()
+    : "";
+  if (raw && !pareceIngles(raw)) return raw;
+  if (status === 401) return "Entre de novo para continuar.";
+  if (status === 403) return "Você não pode abrir isto.";
+  if (status === 404) return "Não encontramos o que você pediu.";
+  if (status === 409) return "Isso conflita com algo que já existe.";
+  if (status >= 500) return "O salão não respondeu. Tente de novo.";
+  return "Não deu certo. Tente de novo.";
+}
+
+export function mensagemDeErro(err: unknown): string {
+  if (err instanceof Error && err.message.trim()) return err.message.trim();
+  return "Não deu certo. Tente de novo.";
+}
+
 export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
   const token = getToken();
+  const tenant = getTenant();
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (token) headers.authorization = `Bearer ${token}`;
-  const res = await fetch(path, {
-    method,
-    headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error((data as { error?: string }).error || `Erro ${res.status}`);
+  if (tenant) headers["x-facin-tenant"] = tenant;
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new Error("Sem conexão. Tente de novo.");
   }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(textoDoServidor(res.status, data));
   return data as T;
 }
 
