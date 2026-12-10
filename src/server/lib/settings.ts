@@ -98,6 +98,26 @@ export function parseHorarios(value: unknown): Horarios | null {
   return out;
 }
 
+/** Nome e WhatsApp gravados na ficha do tenant (cadastro da conta). */
+export async function fichaDoTenant(tenant: string): Promise<{ nome: string; whatsapp: string }> {
+  const row = await get<{ nome: string; whatsapp: string }>(
+    "SELECT nome, whatsapp FROM tenants WHERE tenant_id = ?",
+    [tenant],
+  ).catch(() => null);
+  return { nome: row?.nome?.trim() ?? "", whatsapp: row?.whatsapp?.trim() ?? "" };
+}
+
+/**
+ * Nome que a tela mostra. O campo de configurações manda quando está
+ * preenchido. Vazio, usa o nome da empresa em `tenants.nome`.
+ */
+export async function nomeVisivel(tenant: string, nomeConfiguracoes: string, fallback = ""): Promise<string> {
+  const proprio = nomeConfiguracoes.trim();
+  if (proprio) return proprio;
+  const ficha = await fichaDoTenant(tenant);
+  return ficha.nome || fallback.trim();
+}
+
 export async function getSettings(tenant: string): Promise<Settings> {
   const row = await get<{
     nome: string; whatsapp: string; endereco: string;

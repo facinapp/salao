@@ -1,6 +1,8 @@
-/** Configurações do salão — horários, antecedência, lembretes e sinal. */
-import { useEffect, useState } from "preact/hooks";
-import { api } from "../api";
+/** Ajustes do salão: nome, endereço, horários, lembretes e sinal. */
+import { useState } from "preact/hooks";
+import { api, mensagemDeErro } from "../api";
+import { useAsync } from "../lib/use-async";
+import { Aviso, Campo, ErrorState, Screen, Skeleton } from "./ui/states";
 
 interface DiaHorario {
   aberto: boolean;
@@ -25,158 +27,167 @@ interface Settings {
 const DIAS = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
 
 export function SettingsView() {
-  const [settings, setSettings] = useState<Settings | null>(null);
+  const carga = useAsync(() => api<Settings>("GET", "/api/settings"), []);
+  const [rascunho, setRascunho] = useState<Settings | null>(null);
+  const settings = rascunho ?? carga.data;
   const [erro, setErro] = useState("");
   const [ok, setOk] = useState("");
-  const [carregando, setCarregando] = useState(false);
+  const [salvando, setSalvando] = useState(false);
 
-  useEffect(() => {
-    api<Settings>("GET", "/api/settings")
-      .then(setSettings)
-      .catch((e) => setErro(e.message));
-  }, []);
+  function atualizar(next: Settings) {
+    setRascunho(next);
+    setOk("");
+  }
 
   async function salvar() {
     if (!settings) return;
     setErro("");
     setOk("");
-    setCarregando(true);
+    setSalvando(true);
     try {
-      await api("PUT", "/api/settings", settings);
-      setOk("Configurações salvas.");
+      const salvo = await api<{ settings: Settings }>("PUT", "/api/settings", settings);
+      setRascunho(salvo.settings ? { ...settings, ...salvo.settings } : settings);
+      setOk("Ajustes salvos.");
+      carga.recarregar();
     } catch (e) {
-      setErro((e as Error).message);
+      setErro(mensagemDeErro(e));
     } finally {
-      setCarregando(false);
+      setSalvando(false);
     }
   }
 
-  if (!settings) return <p style={{ color: "#57534C" }}>Carregando...</p>;
-
   return (
-    <div>
-      {erro && <p style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12 }}>{erro}</p>}
-      {ok && <p style={{ color: "#0D4F2F", background: "#E3F1EA", borderRadius: 12, padding: 12 }}>{ok}</p>}
+    <Screen titulo="Ajustes" subtitulo="O nome do salão, o endereço e a hora em que a porta abre.">
+      {carga.carregando && !settings && <Skeleton linhas={4} />}
+      {carga.erro && !settings && <div style={{ marginTop: 16 }}><ErrorState texto={carga.erro} onRetry={carga.recarregar} /></div>}
+      {erro && <Aviso texto={erro} />}
+      {ok && <Aviso texto={ok} tom="ok" />}
+      {settings && (
+        <div style={{ marginTop: 8 }}>
+          <h2 style={{ fontSize: 18, margin: "12px 0" }}>O salão</h2>
+          <Campo id="cfg-nome" rotulo="Nome do salão">
+            <input id="cfg-nome" class="field" value={settings.nome} onInput={(e) => atualizar({ ...settings, nome: (e.target as HTMLInputElement).value })} />
+          </Campo>
+          <Campo id="cfg-wa" rotulo="Telefone / WhatsApp">
+            <input id="cfg-wa" class="field" inputMode="tel" placeholder="(00) 00000-0000" value={settings.whatsapp} onInput={(e) => atualizar({ ...settings, whatsapp: (e.target as HTMLInputElement).value })} />
+          </Campo>
+          <Campo id="cfg-end" rotulo="Endereço">
+            <input id="cfg-end" class="field" placeholder="Rua, número, bairro" value={settings.endereco} onInput={(e) => atualizar({ ...settings, endereco: (e.target as HTMLInputElement).value })} />
+          </Campo>
 
-      <h3 style={{ fontSize: 18, margin: "8px 0 12px" }}>O salao</h3>
-      <label class="label" htmlFor="cfg-nome">Nome do salao</label>
-      <input id="cfg-nome" class="field" value={settings.nome} onInput={(e) => setSettings({ ...settings, nome: (e.target as HTMLInputElement).value })} />
-      <div style={{ marginTop: 12 }}>
-        <label class="label" htmlFor="cfg-wa">WhatsApp do salao</label>
-        <input id="cfg-wa" class="field" inputMode="tel" placeholder="(00) 00000-0000" value={settings.whatsapp} onInput={(e) => setSettings({ ...settings, whatsapp: (e.target as HTMLInputElement).value })} />
-      </div>
-      <div style={{ marginTop: 12 }}>
-        <label class="label" htmlFor="cfg-end">Endereco</label>
-        <input id="cfg-end" class="field" placeholder="Rua, número, bairro" value={settings.endereco} onInput={(e) => setSettings({ ...settings, endereco: (e.target as HTMLInputElement).value })} />
-      </div>
+          <h2 style={{ fontSize: 18, margin: "24px 0 12px" }}>Horários</h2>
+          {DIAS.map((dia, i) => {
+            const h = settings.horarios[String(i)] ?? { aberto: false, inicio: "07:00", fim: "21:00" };
+            return (
+              <div key={i} class="card" style={{ marginBottom: 8, display: "flex", alignItems: "center", gap: 10, minHeight: 48 }}>
+                <label style={{ display: "flex", alignItems: "center", gap: 8, flex: 1, cursor: "pointer", minHeight: 48 }}>
+                  <input
+                    type="checkbox"
+                    checked={h.aberto}
+                    onChange={(e) => atualizar({
+                      ...settings,
+                      horarios: { ...settings.horarios, [String(i)]: { ...h, aberto: (e.target as HTMLInputElement).checked } },
+                    })}
+                    style={{ width: 20, height: 20, accentColor: "#12663D" }}
+                  />
+                  <span style={{ fontWeight: 600 }}>{dia}</span>
+                </label>
+                {h.aberto && (
+                  <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <input
+                      class="field"
+                      aria-label={`${dia} abre`}
+                      style={{ width: 84, padding: "0 8px", textAlign: "center" }}
+                      value={h.inicio}
+                      onInput={(e) => atualizar({
+                        ...settings,
+                        horarios: { ...settings.horarios, [String(i)]: { ...h, inicio: (e.target as HTMLInputElement).value } },
+                      })}
+                    />
+                    <span style={{ color: "#57534C" }}>às</span>
+                    <input
+                      class="field"
+                      aria-label={`${dia} fecha`}
+                      style={{ width: 84, padding: "0 8px", textAlign: "center" }}
+                      value={h.fim}
+                      onInput={(e) => atualizar({
+                        ...settings,
+                        horarios: { ...settings.horarios, [String(i)]: { ...h, fim: (e.target as HTMLInputElement).value } },
+                      })}
+                    />
+                  </span>
+                )}
+              </div>
+            );
+          })}
 
-      <h3 style={{ fontSize: 18, margin: "24px 0 12px" }}>Horarios</h3>
-      {DIAS.map((dia, i) => {
-        const h = settings.horarios[String(i)] ?? { aberto: false, inicio: "07:00", fim: "21:00" };
-        return (
-          <div key={i} class="card" style={{ marginBottom: 8, display: "flex", alignItems: "center", gap: 10 }}>
-            <label style={{ display: "flex", alignItems: "center", gap: 8, flex: 1, cursor: "pointer" }}>
-              <input
-                type="checkbox"
-                checked={h.aberto}
-                onChange={(e) => setSettings({
-                  ...settings,
-                  horarios: { ...settings.horarios, [String(i)]: { ...h, aberto: (e.target as HTMLInputElement).checked } },
-                })}
-                style={{ width: 20, height: 20, accentColor: "#12663D" }}
-              />
-              <span style={{ fontWeight: 600 }}>{dia}</span>
-            </label>
-            {h.aberto && (
-              <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <div style={{ display: "flex", gap: 12, marginTop: 16 }}>
+            <div style={{ flex: 1 }}>
+              <Campo id="cfg-ant" rotulo="Antecedência mínima (min)">
                 <input
-                  class="field"
-                  style={{ width: 84, height: 44, padding: "0 8px", textAlign: "center" }}
-                  value={h.inicio}
-                  onInput={(e) => setSettings({
-                    ...settings,
-                    horarios: { ...settings.horarios, [String(i)]: { ...h, inicio: (e.target as HTMLInputElement).value } },
-                  })}
+                  id="cfg-ant" class="field" inputMode="numeric" type="number" min={0}
+                  value={settings.antecedencia_minima_min}
+                  onInput={(e) => atualizar({ ...settings, antecedencia_minima_min: Number((e.target as HTMLInputElement).value) })}
                 />
-                <span style={{ color: "#57534C" }}>as</span>
+              </Campo>
+            </div>
+            <div style={{ flex: 1 }}>
+              <Campo id="cfg-int" rotulo="Intervalo (min)">
                 <input
-                  class="field"
-                  style={{ width: 84, height: 44, padding: "0 8px", textAlign: "center" }}
-                  value={h.fim}
-                  onInput={(e) => setSettings({
-                    ...settings,
-                    horarios: { ...settings.horarios, [String(i)]: { ...h, fim: (e.target as HTMLInputElement).value } },
-                  })}
+                  id="cfg-int" class="field" inputMode="numeric" type="number" min={15}
+                  value={settings.intervalo_min}
+                  onInput={(e) => atualizar({ ...settings, intervalo_min: Number((e.target as HTMLInputElement).value) })}
                 />
-              </span>
-            )}
+              </Campo>
+            </div>
           </div>
-        );
-      })}
 
-      <div style={{ display: "flex", gap: 12, marginTop: 16 }}>
-        <div style={{ flex: 1 }}>
-          <label class="label" htmlFor="cfg-ant">Antecedencia minima (min)</label>
-          <input
-            id="cfg-ant" class="field" inputMode="numeric" type="number" min={0}
-            value={settings.antecedencia_minima_min}
-            onInput={(e) => setSettings({ ...settings, antecedencia_minima_min: Number((e.target as HTMLInputElement).value) })}
-          />
-        </div>
-        <div style={{ flex: 1 }}>
-          <label class="label" htmlFor="cfg-int">Intervalo entre servicos (min)</label>
-          <input
-            id="cfg-int" class="field" inputMode="numeric" type="number" min={15}
-            value={settings.intervalo_min}
-            onInput={(e) => setSettings({ ...settings, intervalo_min: Number((e.target as HTMLInputElement).value) })}
-          />
-        </div>
-      </div>
+          <h2 style={{ fontSize: 18, margin: "24px 0 12px" }}>Lembretes e retorno</h2>
+          <Campo id="cfg-jan" rotulo="Lembretes antes do horário (minutos, separados por vírgula)">
+            <input
+              id="cfg-jan" class="field" placeholder="1440, 120"
+              value={settings.lembrete_janelas.join(", ")}
+              onInput={(e) => {
+                const nums = (e.target as HTMLInputElement).value.split(",").map((v) => Number(v.trim())).filter((n) => Number.isFinite(n) && n > 0);
+                atualizar({ ...settings, lembrete_janelas: nums });
+              }}
+            />
+          </Campo>
+          <Campo id="cfg-ret" rotulo="Dias sem visita para entrar em Retorno">
+            <input
+              id="cfg-ret" class="field" inputMode="numeric" type="number" min={1}
+              value={settings.retorno_dias}
+              onInput={(e) => atualizar({ ...settings, retorno_dias: Number((e.target as HTMLInputElement).value) })}
+            />
+          </Campo>
 
-      <h3 style={{ fontSize: 18, margin: "24px 0 12px" }}>Lembretes e retorno</h3>
-      <label class="label" htmlFor="cfg-jan">Lembretes antes do servico (minutos, separados por virgula)</label>
-      <input
-        id="cfg-jan" class="field" placeholder="1440, 120"
-        value={settings.lembrete_janelas.join(", ")}
-        onInput={(e) => {
-          const nums = (e.target as HTMLInputElement).value.split(",").map((v) => Number(v.trim())).filter((n) => Number.isFinite(n));
-          setSettings({ ...settings, lembrete_janelas: nums });
-        }}
-      />
-      <div style={{ marginTop: 12 }}>
-        <label class="label" htmlFor="cfg-ret">Dias sem visita para entrar em "Hora de voltar"</label>
-        <input
-          id="cfg-ret" class="field" inputMode="numeric" type="number" min={1}
-          value={settings.retorno_dias}
-          onInput={(e) => setSettings({ ...settings, retorno_dias: Number((e.target as HTMLInputElement).value) })}
-        />
-      </div>
+          <h2 style={{ fontSize: 18, margin: "24px 0 12px" }}>Sinal via Pix</h2>
+          <Campo id="cfg-sinal-tipo" rotulo="Tipo de sinal">
+            <select
+              id="cfg-sinal-tipo" class="field"
+              value={settings.sinal_tipo}
+              onChange={(e) => atualizar({ ...settings, sinal_tipo: (e.target as HTMLSelectElement).value })}
+            >
+              <option value="nenhum">Sem sinal</option>
+              <option value="fixo">Valor fixo (R$)</option>
+              <option value="percentual">Percentual do total (%)</option>
+            </select>
+          </Campo>
+          {settings.sinal_tipo !== "nenhum" && (
+            <Campo id="cfg-sinal-v" rotulo="Valor do sinal">
+              <input
+                id="cfg-sinal-v" class="field" inputMode="decimal" type="number" min={0} step="0.01"
+                value={settings.sinal_valor}
+                onInput={(e) => atualizar({ ...settings, sinal_valor: Number((e.target as HTMLInputElement).value) })}
+              />
+            </Campo>
+          )}
 
-      <h3 style={{ fontSize: 18, margin: "24px 0 12px" }}>Sinal via Pix</h3>
-      <label class="label" htmlFor="cfg-sinal-tipo">Tipo de sinal</label>
-      <select
-        id="cfg-sinal-tipo" class="field"
-        value={settings.sinal_tipo}
-        onChange={(e) => setSettings({ ...settings, sinal_tipo: (e.target as HTMLSelectElement).value })}
-      >
-        <option value="nenhum">Sem sinal</option>
-        <option value="fixo">Valor fixo (R$)</option>
-        <option value="percentual">Percentual do total (%)</option>
-      </select>
-      {settings.sinal_tipo !== "nenhum" && (
-        <div style={{ marginTop: 12 }}>
-          <label class="label" htmlFor="cfg-sinal-v">Valor do sinal</label>
-          <input
-            id="cfg-sinal-v" class="field" inputMode="decimal" type="number" min={0} step="0.01"
-            value={settings.sinal_valor}
-            onInput={(e) => setSettings({ ...settings, sinal_valor: Number((e.target as HTMLInputElement).value) })}
-          />
+          <button type="button" class="btn-primary" style={{ marginTop: 24 }} disabled={salvando} onClick={salvar}>
+            {salvando ? "Salvando..." : "Salvar ajustes"}
+          </button>
         </div>
       )}
-
-      <button class="btn-primary" style={{ marginTop: 24 }} disabled={carregando} onClick={salvar}>
-        {carregando ? "Salvando..." : "Salvar configurações"}
-      </button>
-    </div>
+    </Screen>
   );
 }
