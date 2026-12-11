@@ -176,6 +176,65 @@ export async function caixaDoDia(tenant: string, dateISO: string): Promise<Caixa
   };
 }
 
+/** Fechamento de vários dias. Só o plano pago chega aqui. */
+export async function caixaDoPeriodo(tenant: string, de: string, ate: string): Promise<CaixaRow & { de: string; ate: string }> {
+  const concluidos = await query<{ total: number; forma_pagamento: string; profissional_id: number; profissional_name: string; comissao_valor: number }>(
+    `SELECT b.total, b.forma_pagamento, b.profissional_id, COALESCE(st.name, '') as profissional_name, b.comissao_valor
+     FROM agendamentos b LEFT JOIN profissionais st ON st.id = b.profissional_id AND st.tenant_id = b.tenant_id
+     WHERE b.tenant_id = ? AND b.scheduled_date >= ? AND b.scheduled_date <= ? AND b.status = 'concluido'`,
+    [tenant, de, ate],
+  );
+  const produtos = await query<{ total: number; forma_pagamento: string }>(
+    `SELECT (quantidade * preco_unitario) as total, forma_pagamento
+     FROM agendamento_produtos WHERE tenant_id = ? AND substr(created_at, 1, 10) >= ? AND substr(created_at, 1, 10) <= ?`,
+    [tenant, de, ate],
+  );
+  const sinais = await query<{ valor: number }>(
+    `SELECT sinal_valor as valor FROM agendamentos
+     WHERE tenant_id = ? AND scheduled_date >= ? AND scheduled_date <= ? AND sinal_status = 'confirmado'`,
+    [tenant, de, ate],
+  );
+  const porForma: Record<string, number> = {};
+  const comissaoMap = new Map<number, { profissional_name: string; comissao: number; atendimentos: number }>();
+  let total = 0;
+  let servicos = 0;
+  for (const row of concluidos) {
+    const forma = row.forma_pagamento || "não informado";
+    porForma[forma] = (porForma[forma] ?? 0) + row.total;
+    total += row.total;
+    servicos += 1;
+    const entry = comissaoMap.get(row.profissional_id) ?? { profissional_name: row.profissional_name, comissao: 0, atendimentos: 0 };
+    entry.comissao += row.comissao_valor;
+    entry.atendimentos += 1;
+    comissaoMap.set(row.profissional_id, entry);
+  }
+  let produtosTotal = 0;
+  for (const row of produtos) {
+    const forma = row.forma_pagamento || "não informado";
+    porForma[forma] = (porForma[forma] ?? 0) + row.total;
+    total += row.total;
+    produtosTotal += 1;
+  }
+  let sinaisTotal = 0;
+  for (const row of sinais) sinaisTotal += row.valor;
+  return {
+    date: de,
+    de,
+    ate,
+    total: Math.round(total * 100) / 100,
+    por_forma: Object.fromEntries(Object.entries(porForma).map(([k, v]) => [k, Math.round(v * 100) / 100])),
+    comissao_por_profissional: [...comissaoMap.entries()].map(([id, v]) => ({
+      profissional_id: id,
+      profissional_name: v.profissional_name,
+      comissao: Math.round(v.comissao * 100) / 100,
+      atendimentos: v.atendimentos,
+    })),
+    servicos,
+    produtos: produtosTotal,
+    sinais: Math.round(sinaisTotal * 100) / 100,
+  };
+}
+
 /** Comissão do profissional sobre o valor do servico, travada na conclusão. */
 export function calcularComissao(total: number, comissaoPercent: number): number {
   return Math.round(total * (comissaoPercent / 100) * 100) / 100;
@@ -227,6 +286,9 @@ export async function vagasOcupadas(
 export async function promoverListaEspera(
   tenant: string, servicoId: number, profissionalId: number, dateISO: string, startTime: string,
 ): Promise<BookingRow | null> {
+  const { lerPlano, planoPago, registrarAgendamentoNaAgenda } = await import("./plg.ts");
+  const plano = await lerPlano(tenant);
+  if (!planoPago(plano)) return null;
   const servico = await get<{ capacidade: number }>(
     "SELECT capacidade FROM servicos WHERE id = ? AND tenant_id = ?", [servicoId, tenant],
   );
@@ -242,6 +304,7 @@ export async function promoverListaEspera(
     "UPDATE agendamentos SET status = 'agendado', updated_at = datetime('now') WHERE id = ? AND tenant_id = ?",
     [proximo.id, tenant],
   );
+  await registrarAgendamentoNaAgenda(tenant, proximo.id);
   return { ...proximo, status: "agendado" };
 }
 

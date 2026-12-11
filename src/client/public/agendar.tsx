@@ -58,6 +58,7 @@ export function Agendar() {
   const [termo, setTermo] = useState(false);
   const [erro, setErro] = useState("");
   const [carregando, setCarregando] = useState(false);
+  const [marca, setMarca] = useState(true);
   const [sucesso, setSucesso] = useState<null | {
     identifier: string; lista_espera: boolean; credito_origem: string;
     total: number; sinal_valor: number; pix_payload: string; booking: Agendamento | null;
@@ -66,6 +67,9 @@ export function Agendar() {
   const qs = tenantParam ? `?tenant=${encodeURIComponent(tenantParam)}` : "";
 
   useEffect(() => {
+    api<{ mostrar_marca?: boolean }>("GET", `/api/public/loja${qs}`)
+      .then((d) => setMarca(d.mostrar_marca !== false))
+      .catch(() => {});
     api<{ servicos: Servico[] }>("GET", `/api/public/servicos${qs}`)
       .then((d) => setServicos(d.servicos))
       .catch((e) => setErro(e.message));
@@ -133,7 +137,7 @@ export function Agendar() {
         </h1>
         <p style={{ color: "#4A4640", fontSize: 17 }}>
           {sucesso.lista_espera
-            ? "A turma estava cheia. Assim que abrir uma vaga, o salão te avisa."
+            ? "A turma estava cheia. O salão guarda seu nome e te chama se abrir uma vaga."
             : "Seu horário está reservado. O salão confirma por WhatsApp."}
         </p>
         <div class="card" style={{ marginTop: 20 }}>
@@ -170,6 +174,7 @@ export function Agendar() {
         <a href="/agendar" class="btn-primary" style={{ textDecoration: "none", marginTop: 20 }}>
           Agendar outro horário
         </a>
+        {marca && <p style={{ margin: "20px 0 0", textAlign: "center", fontWeight: 600, color: "#12663D" }}>Agendamento feito com o facin</p>}
         <p style={{ marginTop: 16, textAlign: "center" }}>
           <a href="/" style={{ color: "#12663D" }}>Voltar para a pagina do salao</a>
         </p>

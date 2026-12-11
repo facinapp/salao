@@ -14,6 +14,9 @@ import { LembretesView } from "./components/lembretes-view";
 import { RetornoView } from "./components/retorno-view";
 import { MessagesView } from "./components/messages-view";
 import { SettingsView } from "./components/settings-view";
+import { PlanoView } from "./components/plano-view";
+import { RelatoriosView } from "./components/relatorios-view";
+import { PlanoBanner } from "./components/plano-banner";
 import { Skeleton } from "./components/ui/states";
 
 const MODULOS = [
@@ -25,6 +28,8 @@ const MODULOS = [
   { id: "produtos", nome: "Produtos" },
   { id: "pacotes", nome: "Pacotes" },
   { id: "caixa", nome: "Caixa" },
+  { id: "relatorios", nome: "Relatórios" },
+  { id: "plano", nome: "Plano" },
   { id: "lembretes", nome: "Lembretes" },
   { id: "retorno", nome: "Retorno" },
   { id: "mensagens", nome: "Mensagens" },
@@ -95,6 +100,7 @@ export function App() {
           </button>
         ))}
       </nav>
+      <PlanoBanner />
 
       {modulo === "hoje" && <HojeView />}
       {modulo === "agenda" && <AgendaView />}
@@ -104,6 +110,8 @@ export function App() {
       {modulo === "produtos" && <ProdutosView />}
       {modulo === "pacotes" && <PacotesView />}
       {modulo === "caixa" && <CaixaView />}
+      {modulo === "relatorios" && <RelatoriosView />}
+      {modulo === "plano" && <PlanoView />}
       {modulo === "lembretes" && <LembretesView />}
       {modulo === "retorno" && <RetornoView />}
       {modulo === "mensagens" && <MessagesView />}

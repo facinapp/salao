@@ -3,12 +3,15 @@ import { useState } from "preact/hooks";
 import { api, mensagemDeErro, type Produto } from "../api";
 import { formatBRL } from "../lib/format";
 import { useAsync } from "../lib/use-async";
+import { usePlano } from "./plano-banner";
 import { Aviso, Campo, EmptyState, ErrorState, Screen, Skeleton } from "./ui/states";
 
 const NOVO = { name: "", brand: "", category: "", price: 0, cost: 0, stock: 0 };
 
 export function ProdutosView() {
   const carga = useAsync(() => api<{ produtos: Produto[] }>("GET", "/api/owner/produtos"), []);
+  const plano = usePlano();
+  const pago = plano.data?.plano === "pago";
   const [aberto, setAberto] = useState<Produto | null>(null);
   const [criando, setCriando] = useState(false);
   const [form, setForm] = useState(NOVO);
@@ -60,9 +63,16 @@ export function ProdutosView() {
 
   return (
     <Screen titulo="Produtos" subtitulo="O que sai da prateleira junto com o atendimento.">
-      <button type="button" class="btn-primary" style={{ marginTop: 16 }} onClick={() => { setCriando(true); setAberto(null); }}>
-        Novo produto
-      </button>
+      {plano.data && !pago && (
+        <article class="aviso-plano" style={{ marginTop: 16 }}>
+          <p style={{ margin: 0 }}>A venda no balcão e o estoque fazem parte do plano pago. A lista do que já existe continua aqui.</p>
+        </article>
+      )}
+      {pago && (
+        <button type="button" class="btn-primary" style={{ marginTop: 16 }} onClick={() => { setCriando(true); setAberto(null); }}>
+          Novo produto
+        </button>
+      )}
       {aviso && <Aviso texto={aviso} />}
       {criando && (
         <div class="card" style={{ marginTop: 16 }}>
@@ -91,8 +101,8 @@ export function ProdutosView() {
           <EmptyState
             titulo="Prateleira vazia"
             texto="Cadastre shampoo, esmalte ou o que a cliente leva para casa."
-            acao="Cadastrar produto"
-            onAcao={() => setCriando(true)}
+            acao={pago ? "Cadastrar produto" : undefined}
+            onAcao={pago ? () => setCriando(true) : undefined}
           />
         </div>
       )}
@@ -103,8 +113,8 @@ export function ProdutosView() {
               <span style={{ fontWeight: 600 }}>{p.name}</span>
               <span class="font-mono" style={{ fontWeight: 700 }}>{formatBRL(p.price)}</span>
             </div>
-            <p style={{ margin: "4px 0 0", color: p.stock <= 3 ? "#8B1D1D" : "#57534C", fontSize: 14 }}>
-              Estoque: {p.stock}{p.stock <= 3 ? " · acabando" : ""}
+            <p style={{ margin: "4px 0 0", color: pago && p.stock <= 3 ? "#8B1D1D" : "#57534C", fontSize: 14 }}>
+              Estoque: {p.stock}{pago && p.stock <= 3 ? " · acabando" : ""}
             </p>
           </button>
         ))}

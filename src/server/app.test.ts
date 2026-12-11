@@ -14,6 +14,13 @@ function nextWorkday(): string {
   return isoOf(d);
 }
 
+/** Próximo dia de semana (seg–sex), quando o salão abre às 07:00. */
+function nextWeekday(): string {
+  const d = new Date();
+  do { d.setDate(d.getDate() + 1); } while (d.getDay() === 0 || d.getDay() === 6);
+  return isoOf(d);
+}
+
 /** Próximo domingo. */
 function nextSunday(): string {
   const d = new Date();
@@ -89,7 +96,7 @@ test("API: agendamento rejeita telefone sem DDD, termo não aceito e domingo fec
 
 test("API: disponibilidade lista horários com vagas; domingo vem vazio", async () => {
   const { req } = setup();
-  const date = nextWorkday();
+  const date = nextWeekday();
   const { res, body } = await req(`/api/public/disponibilidade?servico_id=1&profissional_id=1&data=${date}`);
   assert.equal(res.status, 200);
   assert.ok(body.horarios.some((h: any) => h.hora === "08:00"));
@@ -102,6 +109,8 @@ test("API: disponibilidade lista horários com vagas; domingo vem vazio", async 
 
 test("API: capacidade da cadeira — 2ª reserva cai na lista de espera; cancelar promove", async () => {
   const { req } = setup();
+  const pago = await req("/api/owner/plano", { method: "POST", body: JSON.stringify({ plano: "pago" }) });
+  assert.equal(pago.res.status, 200);
   const date = nextWorkday();
   const payload = (i: number) => JSON.stringify({
     nome: `Cliente ${i}`, telefone: `(81) 99999-00${String(i).padStart(2, "0")}`,
@@ -164,6 +173,8 @@ test("API: transições de status e conclusão com comissão travada", async () 
 
 test("API: venda de produto baixa o estoque, nunca negativo", async () => {
   const { req } = setup();
+  const pago = await req("/api/owner/plano", { method: "POST", body: JSON.stringify({ plano: "pago" }) });
+  assert.equal(pago.res.status, 200);
   const created = await req("/api/public/agendamentos", { method: "POST", body: BOOKING() });
   const id = created.body.booking.id as number;
   const tooMuch = await req(`/api/owner/agendamentos/${id}/produtos`, { method: "POST", body: JSON.stringify({ produto_id: 1, quantidade: 13, forma_pagamento: "pix" }) });

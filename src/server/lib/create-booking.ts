@@ -16,6 +16,7 @@ import { getSettings, horarioDoDia, isFolga, type Settings } from "./settings.ts
 import { vagasOcupadas } from "./bookings.ts";
 import { calcularSinal } from "./retencao.ts";
 import { buildPixPayload } from "./pix.ts";
+import { podeMarcarAgendamento, registrarAgendamentoNaAgenda } from "./plg.ts";
 
 export interface CreateBookingInput {
   tenant: string;
@@ -144,6 +145,10 @@ export async function createBooking(
 
   const ocupadas = await vagasOcupadas(tenant, servico.id, profissional.id, input.data, input.hora);
   const listaEspera = ocupadas >= servico.capacidade;
+  if (!listaEspera) {
+    const permitido = await podeMarcarAgendamento(tenant, now);
+    if (!permitido.ok) return permitido;
+  }
 
   const hojeISO = now.toISOString().slice(0, 10);
   let creditoOrigem = "avulso";
@@ -179,6 +184,7 @@ export async function createBooking(
      sinalValor, sinalStatus, sinalPix],
   );
   const bookingId = Number(res.lastInsertRowid);
+  if (!listaEspera) await registrarAgendamentoNaAgenda(tenant, bookingId, now);
   if (pacoteUsado) {
     await run(
       "UPDATE pacotes_clientes SET creditos_restantes = creditos_restantes - 1 WHERE id = ? AND tenant_id = ?",

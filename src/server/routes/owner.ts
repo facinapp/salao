@@ -13,9 +13,11 @@ import { requireOwner, requireOwnerStrict, setupOwnerPin, loginOwnerPin, ownerHa
 import { getSettings } from "../lib/settings.ts";
 import { createBooking, cancelBooking } from "../lib/create-booking.ts";
 import {
-  getBooking, listBookingsForDate, caixaDoDia, resumoDoDia,
+  getBooking, listBookingsForDate, caixaDoDia, caixaDoPeriodo, resumoDoDia,
   canTransition, calcularComissao, promoverListaEspera,
 } from "../lib/bookings.ts";
+import { lerPlano, planoPago, MSG_CAIXA_PERIODO, MSG_PRODUTOS } from "../lib/plg.ts";
+import { isValidDateBR } from "../../shared/format.ts";
 import { carregarAgendamentoFila, gerarFilaParaAgendamento, cancelarFilaPendente } from "../lib/lembretes.ts";
 import { ensureSeeded } from "../seed.ts";
 
@@ -79,6 +81,18 @@ ownerRoutes.get("/api/owner/resumo", async (c) => {
 ownerRoutes.get("/api/owner/caixa", async (c) => {
   if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
   const tenant = tenantId(c);
+  const de = c.req.query("de");
+  const ate = c.req.query("ate");
+  if (de && ate) {
+    if (!isValidDateBR(de) || !isValidDateBR(ate) || de > ate) {
+      return c.json({ error: "Informe o período com início e fim." }, 400);
+    }
+    if (de !== ate && !planoPago(await lerPlano(tenant))) {
+      return c.json({ error: MSG_CAIXA_PERIODO }, 403);
+    }
+    if (de === ate) return c.json(await caixaDoDia(tenant, de));
+    return c.json(await caixaDoPeriodo(tenant, de, ate));
+  }
   const data = c.req.query("data") ?? todayISO();
   const caixa = await caixaDoDia(tenant, data);
   return c.json(caixa);
@@ -220,6 +234,7 @@ ownerRoutes.post("/api/owner/agendamentos/:id/sinal-confirmado", async (c) => {
 ownerRoutes.post("/api/owner/agendamentos/:id/produtos", async (c) => {
   if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
   const tenant = tenantId(c);
+  if (!planoPago(await lerPlano(tenant))) return c.json({ error: MSG_PRODUTOS }, 403);
   const id = Number(c.req.param("id"));
   const body = await c.req.json().catch(() => null) as {
     produto_id?: number; quantidade?: number; forma_pagamento?: string;
@@ -250,7 +265,7 @@ ownerRoutes.post("/api/owner/agendamentos/:id/produtos", async (c) => {
 
 /* ---------- Cadastros ---------- */
 
-function crud(table: string, cols: string[], required: string[], defaults: Record<string, unknown> = {}) {
+function crud(table: string, cols: string[], required: string[], defaults: Record<string, unknown> = {}, escreverPago = false) {
   const r = new Hono();
   r.get("/", async (c) => {
     if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
@@ -262,6 +277,7 @@ function crud(table: string, cols: string[], required: string[], defaults: Recor
   r.post("/", async (c) => {
     if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
     const tenant = tenantId(c);
+    if (escreverPago && !planoPago(await lerPlano(tenant))) return c.json({ error: MSG_PRODUTOS }, 403);
     const body = await c.req.json().catch(() => null) as Record<string, unknown> | null;
     if (!body) return c.json({ error: "Dados inválidos." }, 400);
     for (const col of required) {
@@ -279,6 +295,7 @@ function crud(table: string, cols: string[], required: string[], defaults: Recor
   r.put("/:id", async (c) => {
     if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
     const tenant = tenantId(c);
+    if (escreverPago && !planoPago(await lerPlano(tenant))) return c.json({ error: MSG_PRODUTOS }, 403);
     const body = await c.req.json().catch(() => null) as Record<string, unknown> | null;
     if (!body) return c.json({ error: "Dados inválidos." }, 400);
     const sets = cols.filter((col) => body[col] !== undefined).map((col) => `${col} = ?`);
@@ -293,6 +310,7 @@ function crud(table: string, cols: string[], required: string[], defaults: Recor
   r.delete("/:id", async (c) => {
     if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
     const tenant = tenantId(c);
+    if (escreverPago && !planoPago(await lerPlano(tenant))) return c.json({ error: MSG_PRODUTOS }, 403);
     await run(`DELETE FROM ${table} WHERE id = ? AND tenant_id = ?`, [Number(c.req.param("id")), tenant]);
     return c.json({ ok: true });
   });
@@ -302,7 +320,7 @@ function crud(table: string, cols: string[], required: string[], defaults: Recor
 ownerRoutes.route("/api/owner/clientes", crud("clientes", ["name", "email", "phone", "nao_receber_whatsapp"], ["name", "phone"], { email: "", nao_receber_whatsapp: 0 }));
 ownerRoutes.route("/api/owner/profissionais", crud("profissionais", ["name", "email", "title", "color", "comissao_percent"], ["name"], { email: "", title: "", color: "#12663D", comissao_percent: 0 }));
 ownerRoutes.route("/api/owner/servicos", crud("servicos", ["name", "description", "duration", "price", "capacidade", "color", "category"], ["name"], { description: "", color: "#12663D", category: "serviço" }));
-ownerRoutes.route("/api/owner/produtos", crud("produtos", ["name", "brand", "category", "price", "cost", "stock"], ["name"], { brand: "", category: "", price: 0, cost: 0, stock: 0 }));
+ownerRoutes.route("/api/owner/produtos", crud("produtos", ["name", "brand", "category", "price", "cost", "stock"], ["name"], { brand: "", category: "", price: 0, cost: 0, stock: 0 }, true));
 ownerRoutes.route("/api/owner/pacotes", crud("pacotes", ["nome", "servicos_inclusos", "preco", "validade_dias", "ativo"], ["nome"], { preco: 0, validade_dias: 30, ativo: 1 }));
 
 /* ---------- Pacotes do cliente ---------- */

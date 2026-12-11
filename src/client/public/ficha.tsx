@@ -9,6 +9,7 @@ interface Loja {
   whatsapp: string;
   endereco: string;
   horarios: Record<string, { aberto: boolean; inicio: string; fim: string }>;
+  mostrar_marca?: boolean;
 }
 
 export function Ficha(props: { tenant?: string }) {
@@ -141,6 +142,7 @@ export function Ficha(props: { tenant?: string }) {
       )}
 
       <footer style={{ marginTop: 36, paddingTop: 16, borderTop: "1px solid #D4CEC2", color: "#57534C", fontSize: 14 }}>
+        {loja && loja.mostrar_marca !== false && <p style={{ margin: "0 0 8px", fontWeight: 600, color: "#12663D" }}>Agendamento feito com o facin</p>}
         <p style={{ margin: 0 }}>Horários e serviços deste salão, no celular.</p>
         <p style={{ margin: "12px 0 0", display: "flex", gap: 16 }}>
           <a href="/privacidade" style={{ color: "#12663D", minHeight: 48, display: "inline-flex", alignItems: "center" }}>Privacidade</a>
