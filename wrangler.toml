@@ -7,6 +7,7 @@ compatibility_flags = ["nodejs_compat"]
 binding = "DB"
 database_name = "db-salao"
 database_id = "05289a3f-051f-480e-a64a-f66dfe0b81fa"
+migrations_dir = "migrations"
 
 # Staging (workers.dev) — piloto, sem dado real. As vars que precisam de
 # valor real do Tales (FACIN_PIX_CHAVE, FACIN_WHATSAPP, FACIN_OWNER_PIN,

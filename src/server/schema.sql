@@ -214,3 +214,30 @@ CREATE TABLE IF NOT EXISTS mensagem_envios (
   created_at TEXT DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_mensagem_envios_tenant ON mensagem_envios(tenant_id, mensagem_id);
+
+-- Plano, uso mensal e idempotência do contador (migração 0001_plg.sql).
+CREATE TABLE IF NOT EXISTS tenant_plano (
+  tenant_id TEXT PRIMARY KEY,
+  plano TEXT NOT NULL DEFAULT 'gratis',
+  ativado_em TEXT NOT NULL DEFAULT '',
+  origem TEXT NOT NULL DEFAULT 'manual',
+  usuarios_extras INTEGER NOT NULL DEFAULT 0,
+  unidades_extras INTEGER NOT NULL DEFAULT 0,
+  carencia_mes TEXT NOT NULL DEFAULT '',
+  carencia_aberta_em TEXT NOT NULL DEFAULT '',
+  carencia_ate TEXT NOT NULL DEFAULT '',
+  updated_at TEXT DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS uso_mensal (
+  tenant_id TEXT NOT NULL,
+  mes TEXT NOT NULL,
+  agendamentos INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (tenant_id, mes)
+);
+CREATE TABLE IF NOT EXISTS uso_mensal_item (
+  tenant_id TEXT NOT NULL,
+  agendamento_id INTEGER NOT NULL,
+  mes TEXT NOT NULL,
+  PRIMARY KEY (tenant_id, agendamento_id)
+);
+CREATE INDEX IF NOT EXISTS idx_uso_mensal_item_mes ON uso_mensal_item(tenant_id, mes);

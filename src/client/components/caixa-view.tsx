@@ -1,6 +1,6 @@
 /** Caixa do dia: o que entrou, por forma e por profissional. */
 import { useState } from "preact/hooks";
-import { api } from "../api";
+import { api, mensagemDeErro } from "../api";
 import { DateInput, formatDateInput, parseDateInput } from "./date-input";
 import { formatBRL, hojeISO } from "../lib/format";
 import { useAsync } from "../lib/use-async";
@@ -19,7 +19,32 @@ const FORMAS: Record<string, string> = { pix: "Pix", dinheiro: "Dinheiro", carta
 
 export function CaixaView() {
   const [data, setData] = useState(hojeISO());
+  const [de, setDe] = useState(formatDateInput(hojeISO()));
+  const [ate, setAte] = useState(formatDateInput(hojeISO()));
+  const [periodo, setPeriodo] = useState<Caixa | null>(null);
+  const [periodoAviso, setPeriodoAviso] = useState("");
+  const [periodoTrava, setPeriodoTrava] = useState("");
   const carga = useAsync(() => api<Caixa>("GET", `/api/owner/caixa?data=${data}`), [data]);
+  async function verPeriodo() {
+    const isoDe = parseDateInput(de);
+    const isoAte = parseDateInput(ate);
+    if (!isoDe || !isoAte) {
+      setPeriodoAviso("Informe as duas datas.");
+      return;
+    }
+    setPeriodoAviso("");
+    setPeriodoTrava("");
+    setPeriodo(null);
+    try {
+      const r = await api<Caixa>("GET", `/api/owner/caixa?de=${isoDe}&ate=${isoAte}`);
+      setPeriodo(r);
+    } catch (e) {
+      const msg = mensagemDeErro(e);
+      if (msg.includes("plano pago")) setPeriodoTrava(msg);
+      else setPeriodoAviso(msg);
+    }
+  }
+
   const caixa = carga.data;
   const formas = Object.entries(caixa?.por_forma ?? {});
 
@@ -71,6 +96,25 @@ export function CaixaView() {
             </div>
           ))}
         </div>
+      )}
+      <h2 style={{ fontSize: 18, margin: "24px 0 8px" }}>Vários dias</h2>
+      <p class="subtitulo">O caixa de um dia continua aberto. O fechamento de um período faz parte do plano pago.</p>
+      <div style={{ marginTop: 12 }}>
+        <label class="label" htmlFor="cx-de">De</label>
+        <DateInput id="cx-de" value={de} onChange={setDe} />
+      </div>
+      <div style={{ marginTop: 12 }}>
+        <label class="label" htmlFor="cx-ate">Até</label>
+        <DateInput id="cx-ate" value={ate} onChange={setAte} />
+      </div>
+      <button type="button" class="btn-secondary" style={{ marginTop: 12 }} onClick={verPeriodo}>Ver o período</button>
+      {periodoAviso && <p style={{ color: "#8B1D1D" }}>{periodoAviso}</p>}
+      {periodoTrava && <article class="aviso-plano" style={{ marginTop: 12 }}><p style={{ margin: 0 }}>{periodoTrava}</p></article>}
+      {periodo && (
+        <article class="card" style={{ marginTop: 12, textAlign: "center" }}>
+          <p class="font-mono" style={{ margin: 0, fontSize: 28, fontWeight: 700 }}>{formatBRL(periodo.total)}</p>
+          <p style={{ margin: "4px 0 0", color: "#57534C" }}>{periodo.servicos} atendimentos no período</p>
+        </article>
       )}
     </Screen>
   );

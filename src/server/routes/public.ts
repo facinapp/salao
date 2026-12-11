@@ -9,6 +9,7 @@ import { Hono } from "hono";
 import { get, query, run } from "../db.ts";
 import { tenantId } from "../lib/tenancy.ts";
 import { getSettings, horarioDoDia, isFolga, fichaDoTenant, nomeVisivel } from "../lib/settings.ts";
+import { mostrarMarca } from "../lib/plg.ts";
 import { createBooking, cancelBooking } from "../lib/create-booking.ts";
 import { getBookingByIdentifier, vagasOcupadas, promoverListaEspera, listBookingsForCliente } from "../lib/bookings.ts";
 import { carregarAgendamentoFila, gerarFilaParaAgendamento, limparFilaPendente } from "../lib/lembretes.ts";
@@ -33,6 +34,7 @@ publicRoutes.get("/api/public/loja", async (c) => {
     whatsapp: settings.whatsapp.trim() || ficha.whatsapp,
     endereco: settings.endereco.trim(),
     horarios: settings.horarios,
+    mostrar_marca: await mostrarMarca(tenant),
     pix: {
       configurado: Boolean(c.env?.FACIN_PIX_CHAVE && c.env?.FACIN_PIX_NOME && c.env?.FACIN_PIX_CIDADE),
     },
