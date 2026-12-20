@@ -4,8 +4,10 @@ import { api, mensagemDeErro } from "../api";
 import { formatBRL } from "../lib/format";
 import { usePlano, type EstadoPlano } from "./plano-banner";
 import { Aviso, Campo, ErrorState, Screen } from "./ui/states";
+import { AssinarThelinkpays, useThelinkpays } from "./assinar-thelinkpays";
 
 export function PlanoView() {
+  const tlp = useThelinkpays();
   const carga = usePlano();
   const [rascunho, setRascunho] = useState<{ usuarios: number; unidades: number } | null>(null);
   const [aviso, setAviso] = useState("");
@@ -44,6 +46,7 @@ export function PlanoView() {
       {ok && <Aviso texto={ok} tom="ok" />}
       {estado && p && (
         <>
+          <AssinarThelinkpays estado={tlp} />
           <h2 style={{ fontSize: 18, margin: "8px 0 12px" }}>O que o grátis já faz</h2>
           <article class="card">
             <p style={{ margin: 0 }}>Página do salão, agendamento em 3 passos, agenda do dia, serviços, profissionais, clientes e o caixa de um dia.</p>
@@ -67,6 +70,7 @@ export function PlanoView() {
             ))}
           </div>
 
+          {!tlp?.ligado && (<>
           <h2 style={{ fontSize: 18, margin: "22px 0 12px" }}>Proposta de preço</h2>
           <article class="card">
             <p style={{ margin: 0, fontWeight: 700 }}>Ainda não cobramos.</p>
@@ -98,6 +102,7 @@ export function PlanoView() {
             )}
           </div>
           <p class="subtitulo">Marcar o plano não gera boleto nem Pix. A cobrança espera a decisão do valor.</p>
+          </>)}
         </>
       )}
     </Screen>
