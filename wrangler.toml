@@ -14,6 +14,9 @@ migrations_dir = "migrations"
 # FACIN_JWT_SECRET) ficam AUSENTES de propósito: sem elas o código opera em
 # modo piloto e Pix/WhatsApp simplesmente não aparecem.
 [vars]
+# Plano pago vendido no thelinkpays. A chave (THELINKPAYS_SECRET) é segredo
+# do Worker, nunca aqui.
+THELINKPAYS_URL = "https://thelinkpays.com"
 FACIN_TENANT_ID = "default"
 FACIN_SHOP_NAME = "Salão Piloto"
 # Cloudflare Access (Zero Trust) — aplicação do salão AINDA NÃO EXISTE.
