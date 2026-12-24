@@ -8,7 +8,7 @@
 import { Hono } from "hono";
 import { tenantId } from "../lib/tenancy.ts";
 import { requireOwner } from "../lib/auth.ts";
-import { getSettings } from "../lib/settings.ts";
+import { getSettings, nomeDaLoja } from "../lib/settings.ts";
 import {
   listarFila, gerarFilaParaAgendamento, carregarAgendamentoFila, marcarFilaEnviada,
 } from "../lib/lembretes.ts";
@@ -35,7 +35,7 @@ lembretesRoutes.post("/api/lembretes/gerar", async (c) => {
     return c.json({ error: "Informe o agendamento." }, 400);
   }
   const settings = await getSettings(tenant);
-  const shopName = (c.env?.FACIN_SHOP_NAME as string) || settings.nome || "Salão Piloto";
+  const shopName = await nomeDaLoja(tenant, settings, c.env as Record<string, unknown> | undefined);
   const apt = await carregarAgendamentoFila(tenant, agendamentoId);
   if (!apt) return c.json({ error: "Agendamento não encontrado." }, 404);
   const total = await gerarFilaParaAgendamento(tenant, shopName, apt, settings.lembrete_janelas);

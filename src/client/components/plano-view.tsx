@@ -1,49 +1,19 @@
-/** Ativação manual do plano. Os valores são proposta, sem cobrança. */
-import { useState } from "preact/hooks";
-import { api, mensagemDeErro } from "../api";
+/** Plano do salão. O pago vem da assinatura no thelinkpays ou do suporte. */
 import { formatBRL } from "../lib/format";
-import { usePlano, type EstadoPlano } from "./plano-banner";
-import { Aviso, Campo, ErrorState, Screen } from "./ui/states";
+import { usePlano } from "./plano-banner";
+import { ErrorState, Screen } from "./ui/states";
 import { AssinarThelinkpays, useThelinkpays } from "./assinar-thelinkpays";
 
 export function PlanoView() {
   const tlp = useThelinkpays();
   const carga = usePlano();
-  const [rascunho, setRascunho] = useState<{ usuarios: number; unidades: number } | null>(null);
-  const [aviso, setAviso] = useState("");
-  const [ok, setOk] = useState("");
-  const [salvando, setSalvando] = useState(false);
   const estado = carga.data;
-  const usuarios = rascunho?.usuarios ?? estado?.usuariosExtras ?? 0;
-  const unidades = rascunho?.unidades ?? estado?.unidadesExtras ?? 0;
-
-  async function salvar(plano: "gratis" | "pago") {
-    setSalvando(true);
-    setAviso("");
-    setOk("");
-    try {
-      await api<EstadoPlano>("POST", "/api/owner/plano", {
-        plano,
-        usuarios_extras: usuarios,
-        unidades_extras: unidades,
-      });
-      setRascunho(null);
-      setOk(plano === "pago" ? "Plano pago marcado. Nenhuma cobrança foi feita." : "Voltou para o grátis. Nenhuma cobrança foi feita.");
-      carga.recarregar();
-    } catch (e) {
-      setAviso(mensagemDeErro(e));
-    } finally {
-      setSalvando(false);
-    }
-  }
 
   const p = estado?.propostas;
 
   return (
     <Screen titulo="Plano" subtitulo="O movimento do mês e o que o plano pago destrava. Os preços abaixo são proposta.">
       {carga.erro && !estado && <div style={{ marginTop: 16 }}><ErrorState texto={carga.erro} onRetry={carga.recarregar} /></div>}
-      {aviso && <Aviso texto={aviso} />}
-      {ok && <Aviso texto={ok} tom="ok" />}
       {estado && p && (
         <>
           <AssinarThelinkpays estado={tlp} />
@@ -80,28 +50,9 @@ export function PlanoView() {
             <p style={{ margin: "8px 0 0", color: "#57534C" }}>Não há pacote de agendamentos avulsos. No pago, a agenda não tem teto.</p>
           </article>
 
-          <h2 style={{ fontSize: 18, margin: "22px 0 12px" }}>Ativação manual</h2>
-          <Campo id="acessos" rotulo="Acessos extras">
-            <input id="acessos" class="field" inputMode="numeric" type="number" min={0} max={30} value={usuarios} onInput={(ev) => setRascunho({ usuarios: Number((ev.target as HTMLInputElement).value), unidades })} />
-          </Campo>
-          <Campo id="unidade" rotulo="Segunda unidade">
-            <select id="unidade" class="field" value={unidades} onChange={(ev) => setRascunho({ usuarios, unidades: Number((ev.target as HTMLSelectElement).value) })}>
-              <option value={0}>Não</option>
-              <option value={1}>Sim</option>
-            </select>
-          </Campo>
-          <div class="acoes">
-            {estado.plano === "gratis" ? (
-              <button type="button" class="btn-primary" disabled={salvando} onClick={() => salvar("pago")}>
-                {salvando ? "Salvando..." : "Marcar plano pago"}
-              </button>
-            ) : (
-              <button type="button" class="btn-secondary" disabled={salvando} onClick={() => salvar("gratis")}>
-                {salvando ? "Salvando..." : "Voltar para o grátis"}
-              </button>
-            )}
-          </div>
-          <p class="subtitulo">Marcar o plano não gera boleto nem Pix. A cobrança espera a decisão do valor.</p>
+          <article class="card" style={{ marginTop: 16 }}>
+            <p style={{ margin: 0 }}>O plano pago é ativado pela assinatura no thelinkpays ou pelo suporte do facin. O painel não marca o plano sozinho.</p>
+          </article>
           </>)}
         </>
       )}

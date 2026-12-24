@@ -1,8 +1,9 @@
 /**
- * Plano do salão: leitura, ativação manual e o resumo pago por período.
- * Sem cobrança, sem gateway.
+ * Plano do salão: leitura, ativação manual pelo suporte e o resumo pago
+ * por período. O plano pago do dono vem do thelinkpays.
  */
 import { Hono } from "hono";
+import { get } from "../db.ts";
 import { tenantId } from "../lib/tenancy.ts";
 import { requireOwner } from "../lib/auth.ts";
 import { isValidDateBR } from "../../shared/format.ts";
@@ -17,13 +18,36 @@ plgRoutes.get("/api/owner/plano", async (c) => {
   return c.json(await estadoPlano(tenantId(c)));
 });
 
-plgRoutes.post("/api/owner/plano", async (c) => {
-  if (!(await requireOwner(c))) return c.json({ error: "Login necessário." }, 401);
+/** Comparação em tempo constante para o segredo do suporte. */
+function segredoConfere(esperado: string, recebido: string): boolean {
+  const a = new TextEncoder().encode(esperado);
+  const b = new TextEncoder().encode(recebido);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < Math.max(a.length, b.length); i++) diff |= (a[i] ?? 0) ^ (b[i] ?? 0);
+  return diff === 0;
+}
+
+/**
+ * Ativação manual do plano pelo suporte do facin (nunca pelo dono).
+ * Protegida pelo segredo FACIN_SUPORTE_TOKEN no header `x-facin-suporte`;
+ * sem o segredo configurado no Worker, a rota fica desligada (503).
+ * O salão vem de `?tenant=` ou `x-facin-tenant` e tem de existir.
+ */
+plgRoutes.post("/api/suporte/plano", async (c) => {
+  const segredo = (c.env as Record<string, unknown> | undefined)?.FACIN_SUPORTE_TOKEN;
+  const esperado = typeof segredo === "string" ? segredo : "";
+  if (!esperado) return c.json({ error: "A ativação manual do plano não está ligada neste ambiente." }, 503);
+  if (!segredoConfere(esperado, c.req.header("x-facin-suporte") ?? "")) {
+    return c.json({ error: "Acesso do suporte inválido." }, 401);
+  }
+  const tenant = tenantId(c as never);
+  const existe = await get<{ tenant_id: string }>("SELECT tenant_id FROM tenants WHERE tenant_id = ?", [tenant]).catch(() => null);
+  if (!existe) return c.json({ error: "Salão não encontrado." }, 404);
   const body = await c.req.json().catch(() => null) as {
     plano?: string; usuarios_extras?: number; unidades_extras?: number;
   } | null;
   if (!body) return c.json({ error: "Dados inválidos." }, 400);
-  const result = await definirPlanoManual(tenantId(c), {
+  const result = await definirPlanoManual(tenant, {
     plano: body.plano,
     usuariosExtras: body.usuarios_extras,
     unidadesExtras: body.unidades_extras,

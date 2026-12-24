@@ -8,12 +8,12 @@
 import { Hono } from "hono";
 import { get, query, run } from "../db.ts";
 import { tenantId } from "../lib/tenancy.ts";
-import { getSettings, horarioDoDia, isFolga, fichaDoTenant, nomeVisivel } from "../lib/settings.ts";
+import { getSettings, horarioDoDia, isFolga, fichaDoTenant, nomeDaLoja, pixDaLoja } from "../lib/settings.ts";
 import { mostrarMarca } from "../lib/plg.ts";
 import { createBooking, cancelBooking } from "../lib/create-booking.ts";
 import { getBookingByIdentifier, vagasOcupadas, promoverListaEspera, listBookingsForCliente } from "../lib/bookings.ts";
 import { carregarAgendamentoFila, gerarFilaParaAgendamento, limparFilaPendente } from "../lib/lembretes.ts";
-import { digitsOnly, isValidPhoneBR, isValidDateBR, minutesToTime } from "../../shared/format.ts";
+import { digitsOnly, isValidPhoneBR, isValidDateBR, isValidTimeBR, minutesToTime } from "../../shared/format.ts";
 import { ensureSeeded } from "../seed.ts";
 
 export const publicRoutes = new Hono();
@@ -27,7 +27,7 @@ publicRoutes.get("/api/public/loja", async (c) => {
   const tenant = tenantId(c);
   const settings = await getSettings(tenant);
   const ficha = await fichaDoTenant(tenant);
-  const nome = await nomeVisivel(tenant, settings.nome, (c.env?.FACIN_SHOP_NAME as string) || "");
+  const nome = await nomeDaLoja(tenant, settings, c.env as Record<string, unknown> | undefined);
   return c.json({
     tenant,
     nome,
@@ -36,7 +36,7 @@ publicRoutes.get("/api/public/loja", async (c) => {
     horarios: settings.horarios,
     mostrar_marca: await mostrarMarca(tenant),
     pix: {
-      configurado: Boolean(c.env?.FACIN_PIX_CHAVE && c.env?.FACIN_PIX_NOME && c.env?.FACIN_PIX_CIDADE),
+      configurado: pixDaLoja(settings, tenant, c.env as Record<string, unknown> | undefined, nome) !== null,
     },
   });
 });
@@ -172,7 +172,7 @@ publicRoutes.post("/api/public/agendamentos", async (c) => {
   );
   if (!result.ok) return c.json({ error: result.error }, 400);
   const settings = await getSettings(tenant);
-  const shopName = (c.env?.FACIN_SHOP_NAME as string) || settings.nome || "Salão Piloto";
+  const shopName = await nomeDaLoja(tenant, settings, c.env as Record<string, unknown> | undefined);
   const apt = await carregarAgendamentoFila(tenant, result.bookingId!);
   if (apt) await gerarFilaParaAgendamento(tenant, shopName, apt, settings.lembrete_janelas);
   const booking = await getBookingByIdentifier(tenant, result.identifier!);
@@ -198,8 +198,20 @@ publicRoutes.get("/api/public/meus-agendamentos", async (c) => {
     "SELECT id FROM clientes WHERE tenant_id = ? AND phone = ?", [tenant, telefone],
   );
   if (!cliente) return c.json({ agendamentos: [] });
+  // Rota aberta: quem sabe o telefone vê só o necessário para remarcar ou
+  // cancelar. Nada de observações, valores, Pix, nome ou telefone.
   const rows = await listBookingsForCliente(tenant, cliente.id);
-  return c.json({ agendamentos: rows });
+  return c.json({
+    agendamentos: rows.map((r) => ({
+      identifier: r.identifier,
+      scheduled_date: r.scheduled_date,
+      start_time: r.start_time,
+      end_time: r.end_time,
+      status: r.status,
+      servico_name: r.servico_name ?? "",
+      profissional_name: r.profissional_name ?? "",
+    })),
+  });
 });
 
 publicRoutes.post("/api/public/agendamentos/:id/cancelar", async (c) => {
@@ -239,6 +251,13 @@ publicRoutes.post("/api/public/agendamentos/:id/remarcar", async (c) => {
     return c.json({ error: "Este agendamento não pode ser remarcado." }, 400);
   }
   const profissionalId = Number(body?.profissional_id ?? booking.profissional_id);
+  // O profissional do corpo tem de ser deste salão.
+  const profissional = await get<{ id: number }>(
+    "SELECT id FROM profissionais WHERE id = ? AND tenant_id = ?", [profissionalId, tenant],
+  );
+  if (!profissional) return c.json({ error: "Profissional não encontrado." }, 400);
+  const hora = String(body?.hora ?? "");
+  if (!isValidTimeBR(hora)) return c.json({ error: "Hora inválida." }, 400);
   const servico = await get<{ duration: number; capacidade: number }>(
     "SELECT duration, capacidade FROM servicos WHERE id = ? AND tenant_id = ?", [booking.servico_id, tenant],
   );
@@ -246,7 +265,6 @@ publicRoutes.post("/api/public/agendamentos/:id/remarcar", async (c) => {
   const settings = await getSettings(tenant);
   const dia = horarioDoDia(settings, String(body!.data));
   if (!dia) return c.json({ error: "O salão não abre neste dia." }, 400);
-  const hora = String(body!.hora ?? "");
   if (hora < dia.inicio || hora >= dia.fim) return c.json({ error: "Horário fora do funcionamento." }, 400);
   const fimHora = minutesToTime(Number(hora.slice(0, 2)) * 60 + Number(hora.slice(3, 5)) + servico.duration);
   if (fimHora > dia.fim) return c.json({ error: "O serviço termina depois do fechamento." }, 400);
@@ -262,7 +280,7 @@ publicRoutes.post("/api/public/agendamentos/:id/remarcar", async (c) => {
   );
   await limparFilaPendente(tenant, booking.id);
   const apt = await carregarAgendamentoFila(tenant, booking.id);
-  if (apt) await gerarFilaParaAgendamento(tenant, (c.env?.FACIN_SHOP_NAME as string) || settings.nome || "Salão Piloto", apt, settings.lembrete_janelas);
+  if (apt) await gerarFilaParaAgendamento(tenant, await nomeDaLoja(tenant, settings, c.env as Record<string, unknown> | undefined), apt, settings.lembrete_janelas);
   await promoverListaEspera(tenant, old.servico_id, old.profissional_id, old.date, old.time);
   const updated = await getBookingByIdentifier(tenant, identifier);
   return c.json({ ok: true, booking: updated });
@@ -271,7 +289,7 @@ publicRoutes.post("/api/public/agendamentos/:id/remarcar", async (c) => {
 publicRoutes.get("/api/public/auth-config", async (c) => {
   const tenant = tenantId(c);
   const settings = await getSettings(tenant);
-  const shopName = await nomeVisivel(tenant, settings.nome, (c.env?.FACIN_SHOP_NAME as string) || "");
+  const shopName = await nomeDaLoja(tenant, settings, c.env as Record<string, unknown> | undefined);
   return c.json({
     tenant,
     google: true,

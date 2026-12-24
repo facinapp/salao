@@ -2,11 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createApp } from "./index.ts";
 import { makeTestDb } from "./test-db.ts";
-
-const ACCESS = {
-  CF_ACCESS_TEAM_DOMAIN: "facin.cloudflareaccess.com",
-  CF_ACCESS_AUD: "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
-};
+import { comoDono } from "./test-helpers.ts";
 
 function setup(envExtra: Record<string, unknown> = {}) {
   const { db, sqlite } = makeTestDb();
@@ -15,7 +11,7 @@ function setup(envExtra: Record<string, unknown> = {}) {
   const req = async (path: string, init?: RequestInit, headers?: Record<string, string>) => {
     const res = await app.request(
       path,
-      { ...init, headers: { "content-type": "application/json", ...(headers ?? {}) } },
+      { ...init, headers: { "content-type": "application/json", ...(await comoDono(sqlite, path, headers ?? {})) } },
       env,
     );
     const body = await res.json().catch(() => ({}));
@@ -37,15 +33,15 @@ async function criarConta(
   return { token: cad.body.token as string, tenant: cad.body.tenant as string };
 }
 
-test("guarda: com Access ligado, token de conta e PIN abrem a rota do dono sem JWT do Access", async () => {
-  const { req } = setup(ACCESS);
+test("guarda: token de conta e PIN abrem a rota do dono; sem token ou de outro salão, 401", async () => {
+  const { req } = setup();
   const dona = await criarConta(req, "dona@salao.com", "Beleza Luz");
   const dela = { authorization: `Bearer ${dona.token}`, "x-facin-tenant": dona.tenant };
 
   const resumo = await req("/api/owner/resumo", undefined, dela);
   assert.equal(resumo.res.status, 200);
 
-  const semToken = await req("/api/owner/resumo", undefined, { "x-facin-tenant": dona.tenant });
+  const semToken = await req("/api/owner/resumo", undefined, { authorization: "", "x-facin-tenant": dona.tenant });
   assert.equal(semToken.res.status, 401);
 
   const outra = await criarConta(req, "outra@salao.com", "Outro Salao");
@@ -55,10 +51,16 @@ test("guarda: com Access ligado, token de conta e PIN abrem a rota do dono sem J
   });
   assert.ok(cruzado.res.status === 401 || cruzado.res.status === 403);
 
-  const setupPin = await req("/api/owner/setup", {
+  // Sem o token da conta, ninguém cria o PIN de um salão cadastrado.
+  const setupSemToken = await req("/api/owner/setup", {
     method: "POST",
     body: JSON.stringify({ pin: "1234" }),
   }, { "x-facin-tenant": dona.tenant });
+  assert.equal(setupSemToken.res.status, 401);
+  const setupPin = await req("/api/owner/setup", {
+    method: "POST",
+    body: JSON.stringify({ pin: "1234" }),
+  }, dela);
   assert.equal(setupPin.res.status, 200);
   const pin = await req("/api/owner/login", {
     method: "POST",
@@ -114,10 +116,11 @@ test("ajustes: nome vazio nasce de tenants.nome e grava em configuracoes", async
 });
 
 test("conta: recuperação de senha pede o PIN e a senha nova entra", async () => {
-  const { req } = setup(ACCESS);
+  const { req } = setup();
   const dona = await criarConta(req, "dona@salao.com", "Beleza Luz");
-  const tenantHeader = { "x-facin-tenant": dona.tenant };
-  await req("/api/owner/setup", { method: "POST", body: JSON.stringify({ pin: "4321" }) }, tenantHeader);
+  const dela = { authorization: `Bearer ${dona.token}`, "x-facin-tenant": dona.tenant };
+  const pinCriado = await req("/api/owner/setup", { method: "POST", body: JSON.stringify({ pin: "4321" }) }, dela);
+  assert.equal(pinCriado.res.status, 200);
 
   const pinErrado = await req("/api/auth/recuperar", {
     method: "POST",

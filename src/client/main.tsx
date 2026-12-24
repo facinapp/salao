@@ -12,7 +12,7 @@ void voltarDoThelinkpays();
 //   /          landing do salão (vitrine + agendamento)
 //   /agendar   agenda pública em 3 passos
 //   /p/<slug>  página pública de um salão (um link por empresa)
-//   /painel    painel do dono (PIN na primeira entrada; modo piloto aberto)
+//   /painel    painel do dono (login pela conta ou PIN; sem token, tela de login)
 const path = window.location.pathname;
 if (path.startsWith("/agendar")) {
   render(<Agendar />, document.getElementById("app")!);

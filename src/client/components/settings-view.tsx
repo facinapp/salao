@@ -21,6 +21,9 @@ interface Settings {
   retorno_dias: number;
   sinal_tipo: string;
   sinal_valor: number;
+  pix_chave: string;
+  pix_nome: string;
+  pix_cidade: string;
   dias_semana: string[];
 }
 
@@ -182,6 +185,30 @@ export function SettingsView() {
               />
             </Campo>
           )}
+
+          <h2 style={{ fontSize: 18, margin: "24px 0 12px" }}>Pix do salão</h2>
+          <p class="subtitulo">O sinal cai nesta chave. Sem chave, a agenda não mostra Pix.</p>
+          <Campo id="cfg-pix-chave" rotulo="Chave Pix (CPF/CNPJ só números, celular com +55, e-mail ou chave aleatória)">
+            <input
+              id="cfg-pix-chave" class="field" autoComplete="off" maxLength={77}
+              value={settings.pix_chave ?? ""}
+              onInput={(e) => atualizar({ ...settings, pix_chave: (e.target as HTMLInputElement).value })}
+            />
+          </Campo>
+          <Campo id="cfg-pix-nome" rotulo="Nome de quem recebe">
+            <input
+              id="cfg-pix-nome" class="field" maxLength={25}
+              value={settings.pix_nome ?? ""}
+              onInput={(e) => atualizar({ ...settings, pix_nome: (e.target as HTMLInputElement).value })}
+            />
+          </Campo>
+          <Campo id="cfg-pix-cidade" rotulo="Cidade">
+            <input
+              id="cfg-pix-cidade" class="field" maxLength={15}
+              value={settings.pix_cidade ?? ""}
+              onInput={(e) => atualizar({ ...settings, pix_cidade: (e.target as HTMLInputElement).value })}
+            />
+          </Campo>
 
           <button type="button" class="btn-primary" style={{ marginTop: 24 }} disabled={salvando} onClick={salvar}>
             {salvando ? "Salvando..." : "Salvar ajustes"}
