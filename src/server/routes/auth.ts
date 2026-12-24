@@ -23,7 +23,7 @@ import { Hono } from "hono";
 import { get, run } from "../db.ts";
 import { tenantId, slugifyTenant, isValidTenantSlug } from "../lib/tenancy.ts";
 import { verifyAccessRequest } from "../lib/access.ts";
-import { signOwnerToken, hashPin, verifyPin, isValidPin } from "../lib/owner-crypto.ts";
+import { signOwnerToken, hashPin, verifyPin, isValidPin } from "../core/cripto.ts";
 import { seedTenant } from "../seed.ts";
 import { getSettings } from "../lib/settings.ts";
 

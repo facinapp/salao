@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildPixPayload, validatePixPayload, crc16ccitt } from "./lib/pix.ts";
+import { buildPixPayload, validatePixPayload, crc16ccitt } from "./core/pix.ts";
 
 test("pix: CRC16-CCITT conhecido e payload válido", () => {
   assert.equal(crc16ccitt("123456789"), "29B1");

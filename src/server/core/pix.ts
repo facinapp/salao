@@ -1,9 +1,13 @@
 /**
  * Pix copia-e-cola (BR Code / EMV) — função pura, sem inventar preço.
  *
- * O valor SEMPRE vem do cadastro do servico feito pelo dono (soma dos
- * servicos da OS). Sem chave Pix configurada (`FACIN_PIX_CHAVE`),
+ * O valor SEMPRE vem do cadastro do serviço feito pelo dono (soma dos
+ * serviços do agendamento). Sem chave Pix nas configurações da loja,
  * nenhum código é gerado — a UI simplesmente não mostra o Pix.
+ *
+ * NÚCLEO COMUM (src/server/core/): igual nos 20 apps facin. Não edite aqui
+ * num app: edite na barbearia e rode `node scripts/sincronizar-core.mjs`.
+ * O teste core/core.test.ts falha se a cópia divergir.
  */
 
 function emv(id: string, value: string): string {
@@ -53,4 +57,16 @@ export function validatePixPayload(payload: string): boolean {
   if (!payload.startsWith("000202") || payload.length < 20) return false;
   const body = payload.slice(0, -4);
   return payload.slice(-4) === crc16ccitt(body);
+}
+
+/** Valida uma chave Pix: CPF/CNPJ (só dígitos), celular +55, e-mail ou chave aleatória. Vazio = sem Pix. */
+export function chavePixValida(chave: string): boolean {
+  const v = (chave ?? "").trim();
+  if (!v) return true;
+  if (v.length > 77) return false;
+  if (/^\d{11}$/.test(v) || /^\d{14}$/.test(v)) return true;
+  if (/^\+55\d{10,11}$/.test(v)) return true;
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v)) return true;
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)) return true;
+  return false;
 }
