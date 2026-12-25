@@ -9,18 +9,20 @@
 import { Hono } from "hono";
 import { get, query, run } from "../db.ts";
 import { tenantId } from "../lib/tenancy.ts";
-import { requireOwner, requireOwnerStrict, setupOwnerPin, loginOwnerPin, ownerHasPin, criarPinDaConta } from "../lib/auth.ts";
 import {
-  LIMITE_CONTA, LIMITE_IP, ipDoPedido, segundosBloqueado, registrarTentativa,
-  limparTentativas, mensagemBloqueio,
-} from "../core/limite.ts";
+  requireOwner, requireOwnerStrict, setupOwnerPin, loginOwnerPin, ownerHasPin, criarPinDaConta,
+  trocarPin, girarSegredo,
+} from "../lib/auth.ts";
+import { LIMITE_CONTA, LIMITE_IP, ipDoPedido, tentar, limparTentativas, mensagemBloqueio } from "../core/limite.ts";
 import { getSettings, nomeDaLoja } from "../lib/settings.ts";
-import { createBooking, cancelBooking } from "../lib/create-booking.ts";
+import { createBooking, cancelBooking, pacoteComCredito } from "../lib/create-booking.ts";
 import {
   getBooking, listBookingsForDate, caixaDoDia, caixaDoPeriodo, resumoDoDia,
-  canTransition, calcularComissao, promoverListaEspera,
+  canTransition, calcularComissao, promoverListaEspera, vagasOcupadas,
 } from "../lib/bookings.ts";
-import { lerPlano, planoPago, MSG_CAIXA_PERIODO, MSG_PRODUTOS } from "../lib/plg.ts";
+import {
+  lerPlano, planoPago, podeMarcarAgendamento, registrarAgendamentoNaAgenda, MSG_CAIXA_PERIODO, MSG_PRODUTOS,
+} from "../lib/plg.ts";
 import { isValidDateBR } from "../../shared/format.ts";
 import { carregarAgendamentoFila, gerarFilaParaAgendamento, cancelarFilaPendente } from "../lib/lembretes.ts";
 import { ensureSeeded } from "../seed.ts";
@@ -64,17 +66,36 @@ ownerRoutes.post("/api/owner/setup", async (c) => {
 ownerRoutes.post("/api/owner/login", async (c) => {
   const tenant = tenantId(c);
   const body = await c.req.json().catch(() => null) as { pin?: string } | null;
-  const chaves = [`pin:${tenant}`, `ip:${ipDoPedido(c)}`];
-  const espera = await segundosBloqueado(chaves);
+  // Conta ANTES de conferir: rajada em paralelo não passa do limite.
+  const chavePin = `pin:${tenant}`;
+  const espera = await tentar([[chavePin, LIMITE_CONTA], [`ip:${ipDoPedido(c)}`, LIMITE_IP]]);
   if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
   const result = await loginOwnerPin(c, tenant, String(body?.pin ?? ""));
-  if (!result.ok) {
-    await registrarTentativa(chaves[0], LIMITE_CONTA);
-    await registrarTentativa(chaves[1], LIMITE_IP);
-    return c.json({ error: result.error }, 401);
-  }
-  await limparTentativas(chaves[0]);
+  if (!result.ok) return c.json({ error: result.error }, 401);
+  await limparTentativas(chavePin);
   return c.json({ ok: true, token: result.token, tenant });
+});
+
+/**
+ * Troca ou tira o PIN (logado): exige o PIN atual ou a senha da conta.
+ * Serve também para a dona tirar um PIN que ela não criou (o setup aberto
+ * antigo deixava qualquer um criar). Gira o segredo: tokens antigos caem.
+ */
+ownerRoutes.post("/api/owner/pin", async (c) => {
+  const tenant = tenantId(c);
+  if (!(await requireOwner(c as never))) return c.json({ error: "Login necessário." }, 401);
+  const body = await c.req.json().catch(() => null) as { pin_atual?: string; senha?: string; pin?: string } | null;
+  const chavePin = `pin:${tenant}`;
+  const espera = await tentar([[chavePin, LIMITE_CONTA], [`ip:${ipDoPedido(c)}`, LIMITE_IP]]);
+  if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
+  const result = await trocarPin(
+    tenant,
+    { pinAtual: String(body?.pin_atual ?? "").trim(), senha: String(body?.senha ?? "") },
+    String(body?.pin ?? "").trim(),
+  );
+  if (!result.ok) return c.json({ error: result.error }, result.status ?? 400);
+  await limparTentativas(chavePin);
+  return c.json({ ok: true, token: await girarSegredo(tenant), tenant });
 });
 
 ownerRoutes.get("/api/owner/status", async (c) => {
@@ -224,6 +245,21 @@ ownerRoutes.patch("/api/owner/agendamentos/:id/status", async (c) => {
       [forma, comissao, id, tenant],
     );
     await cancelarFilaPendente(tenant, id);
+  } else if (to === "agendado" && booking.status === "lista_espera") {
+    // Sair da lista de espera é entrar na agenda: confere a vaga e o teto do
+    // plano grátis e conta no mês, como um agendamento novo.
+    const servico = await get<{ capacidade: number }>(
+      "SELECT capacidade FROM servicos WHERE id = ? AND tenant_id = ?", [booking.servico_id, tenant],
+    );
+    const ocupadas = await vagasOcupadas(tenant, booking.servico_id, booking.profissional_id, booking.scheduled_date, booking.start_time);
+    if (ocupadas >= (servico?.capacidade ?? 0)) return c.json({ error: "Sem vaga neste horário." }, 409);
+    const permitido = await podeMarcarAgendamento(tenant);
+    if (!permitido.ok) return c.json({ error: permitido.error }, 403);
+    await run(
+      "UPDATE agendamentos SET status = 'agendado', updated_at = datetime('now') WHERE id = ? AND tenant_id = ?",
+      [id, tenant],
+    );
+    await registrarAgendamentoNaAgenda(tenant, id);
   } else if (to === "cancelado") {
     await cancelBooking(tenant, id);
     await cancelarFilaPendente(tenant, id);
@@ -252,6 +288,35 @@ ownerRoutes.post("/api/owner/agendamentos/:id/sinal-confirmado", async (c) => {
     [id, tenant],
   );
   return c.json({ ok: true });
+});
+
+/**
+ * Usa um crédito de pacote do cliente neste agendamento. O agendamento pela
+ * agenda pública nunca gasta crédito sozinho (quem agenda só informa o
+ * telefone, que qualquer um pode digitar): a dona aplica aqui, no painel.
+ */
+ownerRoutes.post("/api/owner/agendamentos/:id/usar-pacote", async (c) => {
+  if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
+  const tenant = tenantId(c);
+  const id = Number(c.req.param("id"));
+  const booking = await getBooking(tenant, id);
+  if (!booking) return c.json({ error: "Agendamento não encontrado." }, 404);
+  if (booking.credito_origem === "pacote") return c.json({ error: "Este agendamento já usa crédito de pacote." }, 400);
+  if (booking.status === "cancelado" || booking.status === "concluido" || booking.status === "lista_espera") {
+    return c.json({ error: "Só dá para usar o pacote num agendamento marcado." }, 400);
+  }
+  const pacote = await pacoteComCredito(tenant, booking.cliente_id, todayISO());
+  if (!pacote) return c.json({ error: "Este cliente não tem pacote com crédito." }, 409);
+  const gasto = await run(
+    "UPDATE pacotes_clientes SET creditos_restantes = creditos_restantes - 1 WHERE id = ? AND tenant_id = ? AND creditos_restantes > 0",
+    [pacote.id, tenant],
+  );
+  if (!gasto.changes) return c.json({ error: "Este cliente não tem pacote com crédito." }, 409);
+  await run(
+    "UPDATE agendamentos SET credito_origem = 'pacote', total = 0, sinal_valor = 0, sinal_status = 'isento', sinal_pix = '', updated_at = datetime('now') WHERE id = ? AND tenant_id = ?",
+    [id, tenant],
+  );
+  return c.json({ ok: true, booking: await getBooking(tenant, id) });
 });
 
 ownerRoutes.post("/api/owner/agendamentos/:id/produtos", async (c) => {

@@ -5,7 +5,8 @@
  * responsabilidade aceito. Resolve o cliente pelo telefone (cria quando não
  * existe). Verifica capacidade do servico: turma cheia -> lista de espera.
  * Resolve o pagamento do servico, nesta ordem: crédito de pacote válido ->
- * avulso (preço do servico). Sinal via
+ * avulso (preço do servico). Na agenda pública (`publico`) o crédito do
+ * pacote nunca é gasto e o nome do cliente existente não muda. Sinal via
  * Pix conforme as configurações, na chave Pix do próprio salão (sem chave,
  * o agendamento segue com sinal_status=isento). FACIN_PIX_* do Worker só
  * vale para o tenant piloto.
@@ -31,6 +32,12 @@ export interface CreateBookingInput {
   observacoes?: string;
   termoAceito: boolean;
   origem?: string;
+  /**
+   * Agenda pública (sem login). Quem agenda só informa o telefone, que
+   * qualquer um pode digitar: o agendamento não renomeia o cliente que já
+   * existe e não gasta crédito do pacote dele (a dona aplica no painel).
+   */
+  publico?: boolean;
 }
 
 export interface CreateBookingResult {
@@ -69,7 +76,7 @@ export function isPastDateTime(dateISO: string, timeHHMM: string, now: Date): bo
 }
 
 /** Pacote válido do cliente com créditos (o mais antigo primeiro). */
-async function pacoteComCredito(tenant: string, clienteId: number, hojeISO: string): Promise<{ id: number; creditos_restantes: number } | null> {
+export async function pacoteComCredito(tenant: string, clienteId: number, hojeISO: string): Promise<{ id: number; creditos_restantes: number } | null> {
   const rows = await query<{ id: number; creditos_restantes: number }>(
     `SELECT id, creditos_restantes FROM pacotes_clientes
      WHERE tenant_id = ? AND cliente_id = ? AND creditos_restantes > 0 AND valido_ate >= ?
@@ -140,7 +147,7 @@ export async function createBooking(
       [tenant, nome, (input.email ?? "").trim(), telefone],
     );
     cliente = { id: Number(res.lastInsertRowid), name: nome };
-  } else if (cliente.name !== nome) {
+  } else if (!input.publico && cliente.name !== nome) {
     await run("UPDATE clientes SET name = ? WHERE id = ? AND tenant_id = ?", [nome, cliente.id, tenant]);
   }
 
@@ -155,7 +162,7 @@ export async function createBooking(
   let creditoOrigem = "avulso";
   let total = servico.price;
   let pacoteUsado: { id: number; creditos_restantes: number } | null = null;
-  if (!listaEspera) {
+  if (!listaEspera && !input.publico) {
     pacoteUsado = await pacoteComCredito(tenant, cliente.id, hojeISO);
     if (pacoteUsado) {
       creditoOrigem = "pacote";

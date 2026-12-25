@@ -14,7 +14,7 @@
  * O token só vale se foi assinado com o `jwt_secret` deste tenant e traz
  * este tenant no claim.
  */
-import { get, run } from "../db.ts";
+import { get, query, run } from "../db.ts";
 import { signOwnerToken, verifyOwnerToken, hashPin, verifyPin, hashLegado, isValidPin, generateJwtSecret } from "../core/cripto.ts";
 import { tenantId, DEFAULT_TENANT } from "./tenancy.ts";
 
@@ -145,5 +145,51 @@ export async function criarPinDaConta(
     [await hashPin(pin), tenant],
   );
   if (!res.changes) return { ok: false, status: 409, error: "PIN já criado para este salão." };
+  return { ok: true };
+}
+
+/**
+ * Gira o segredo do tenant: todo token emitido antes para de valer. Usado
+ * depois de trocar senha ou PIN. Devolve um token novo (24h) para quem fez a
+ * troca continuar logado.
+ */
+export async function girarSegredo(tenant: string): Promise<string> {
+  const segredo = generateJwtSecret();
+  await run(
+    "UPDATE owner_auth SET jwt_secret = ?, updated_at = datetime('now') WHERE tenant_id = ?",
+    [segredo, tenant],
+  );
+  return signOwnerToken(segredo, tenant, 24 * 60 * 60);
+}
+
+/**
+ * Troca (ou tira) o PIN de um salão que já tem PIN. Exige o PIN atual OU a
+ * senha da conta do salão: o token sozinho não basta, senão quem pegou um
+ * token (ou quem plantou um PIN no setup aberto antigo) ficaria com o salão.
+ * `pinNovo` vazio tira o PIN. Quem chama conta a tentativa antes (limite).
+ */
+export async function trocarPin(
+  tenant: string,
+  credencial: { pinAtual?: string; senha?: string },
+  pinNovo: string,
+): Promise<{ ok: boolean; status?: 400 | 401 | 404; error?: string }> {
+  if (pinNovo !== "" && !isValidPin(pinNovo)) return { ok: false, status: 400, error: "PIN inválido. Use de 4 a 8 dígitos." };
+  const row = await getOwnerAuth(tenant);
+  if (!row) return { ok: false, status: 404, error: "Salão não encontrado." };
+  let confere = false;
+  if (credencial.pinAtual && row.pin_hash) confere = await verifyPin(credencial.pinAtual, row.pin_hash);
+  if (!confere && credencial.senha) {
+    const contas = await query<{ senha_hash: string }>(
+      "SELECT senha_hash FROM tenant_contas WHERE tenant_id = ? AND senha_hash <> ''", [tenant],
+    ).catch(() => []);
+    for (const conta of contas) {
+      if (await verifyPin(credencial.senha, conta.senha_hash)) { confere = true; break; }
+    }
+  }
+  if (!confere) return { ok: false, status: 401, error: "Confira o PIN atual ou a senha da conta." };
+  await run(
+    "UPDATE owner_auth SET pin_hash = ?, updated_at = datetime('now') WHERE tenant_id = ?",
+    [pinNovo ? await hashPin(pinNovo) : "", tenant],
+  );
   return { ok: true };
 }

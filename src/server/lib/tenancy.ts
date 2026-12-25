@@ -75,6 +75,9 @@ export function slugifyTenant(nome: string): string {
   return slug;
 }
 
+/** Endereços que não viram salão (confundem com rotas, o piloto ou o suporte). */
+const RESERVADOS = new Set(["default", "api", "admin", "app", "www", "suporte", "painel", "agendar", "privacidade", "p", "facin"]);
+
 export function isValidTenantSlug(slug: string): boolean {
-  return TENANT_RE.test(slug ?? "") && slug !== "default";
+  return TENANT_RE.test(slug ?? "") && !RESERVADOS.has(slug);
 }

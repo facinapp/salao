@@ -40,6 +40,10 @@ plgRoutes.post("/api/suporte/plano", async (c) => {
   if (!segredoConfere(esperado, c.req.header("x-facin-suporte") ?? "")) {
     return c.json({ error: "Acesso do suporte inválido." }, 401);
   }
+  // O salão tem de vir explícito: sem ele, o tenantId cairia no `default`.
+  if (!c.req.query("tenant") && !c.req.header("x-facin-tenant")) {
+    return c.json({ error: "Informe o salão (?tenant=)." }, 400);
+  }
   const tenant = tenantId(c as never);
   const existe = await get<{ tenant_id: string }>("SELECT tenant_id FROM tenants WHERE tenant_id = ?", [tenant]).catch(() => null);
   if (!existe) return c.json({ error: "Salão não encontrado." }, 404);

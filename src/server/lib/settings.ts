@@ -132,7 +132,15 @@ export async function getSettings(tenant: string): Promise<Settings> {
     lembrete_janelas: string; retorno_dias: number; sinal_tipo: string;
     sinal_valor: number; pix_chave: string; pix_nome: string; pix_cidade: string;
   }>("SELECT nome, whatsapp, endereco, antecedencia_minima_min, intervalo_min, horarios, lembrete_janelas, retorno_dias, sinal_tipo, sinal_valor, pix_chave, pix_nome, pix_cidade FROM configuracoes WHERE tenant_id = ?", [tenant])
-    .catch(() => null);
+    .catch(async (err) => {
+      // Sem as colunas pix_* (migração 0002 não aplicada): avisa no log e lê o
+      // resto, em vez de voltar em silêncio aos horários e ao nome padrão.
+      console.error("configuracoes: migração 0002_seguranca.sql pendente?", (err as Error).message);
+      const antigo = await get<Record<string, unknown>>(
+        "SELECT nome, whatsapp, endereco, antecedencia_minima_min, intervalo_min, horarios, lembrete_janelas, retorno_dias, sinal_tipo, sinal_valor FROM configuracoes WHERE tenant_id = ?", [tenant],
+      ).catch(() => null);
+      return antigo ? { ...antigo, pix_chave: "", pix_nome: "", pix_cidade: "" } as never : null;
+    });
   if (!row) return defaultSettings();
   const parsed = parseHorarios(safeJson(row.horarios));
   const janelas = parseLembreteJanelas(safeJson(row.lembrete_janelas));

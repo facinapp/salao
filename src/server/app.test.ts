@@ -32,8 +32,17 @@ function nextSunday(): string {
 /** O plano pago vem do suporte (ou do thelinkpays), nunca do dono. */
 const SUPORTE = { "x-facin-suporte": "suporte-teste" };
 
+
+// A resposta pública traz só o mínimo do agendamento (sem id interno nem
+// cliente): os testes leem o id direto no banco.
+let bancoAtual: { prepare(sql: string): { get(...p: unknown[]): unknown } } | null = null;
+function agd(identifier: string): { id: number; cliente_id: number } {
+  return bancoAtual!.prepare("SELECT id, cliente_id FROM agendamentos WHERE identifier = ?").get(identifier) as { id: number; cliente_id: number };
+}
+
 function setup(envExtra: Record<string, unknown> = {}) {
   const { db, sqlite } = makeTestDb();
+  bancoAtual = sqlite;
   const app = createApp();
   const env = { DB: db as never, FACIN_SUPORTE_TOKEN: "suporte-teste", ...envExtra };
   const req = async (path: string, init?: RequestInit, headers?: Record<string, string>) => {
@@ -80,7 +89,7 @@ test("API: agendamento público cria AGD-N com termo e código", async () => {
   assert.equal(body.sinal_valor, 0);
   assert.equal(body.pix_payload, "");
   assert.equal(body.credito_origem, "avulso");
-  const meus = await req("/api/public/meus-agendamentos?telefone=(81) 99999-8888");
+  const meus = await req("/api/public/meus-agendamentos?telefone=(81) 99999-8888&codigo=AGD-1");
   assert.equal(meus.body.agendamentos.length, 1);
   assert.equal(meus.body.agendamentos[0].identifier, "AGD-1");
 });
@@ -113,7 +122,7 @@ test("API: disponibilidade lista horários com vagas; domingo vem vazio", async 
 
 test("API: capacidade da cadeira — 2ª reserva cai na lista de espera; cancelar promove", async () => {
   const { req } = setup();
-  const pago = await req("/api/suporte/plano", { method: "POST", body: JSON.stringify({ plano: "pago" }) }, SUPORTE);
+  const pago = await req("/api/suporte/plano?tenant=default", { method: "POST", body: JSON.stringify({ plano: "pago" }) }, SUPORTE);
   assert.equal(pago.res.status, 200);
   const date = nextWorkday();
   const payload = (i: number) => JSON.stringify({
@@ -158,7 +167,7 @@ test("API: filtro por tenant_id isola os dados", async () => {
 test("API: transições de status e conclusão com comissão travada", async () => {
   const { req } = setup();
   const created = await req("/api/public/agendamentos", { method: "POST", body: BOOKING() });
-  const id = created.body.booking.id as number;
+  const id = agd(created.body.identifier).id as number;
   const skip = await req(`/api/owner/agendamentos/${id}/status`, { method: "PATCH", body: JSON.stringify({ status: "concluido", forma_pagamento: "pix" }) });
   assert.equal(skip.res.status, 400);
   const confirm = await req(`/api/owner/agendamentos/${id}/status`, { method: "PATCH", body: JSON.stringify({ status: "confirmado" }) });
@@ -177,10 +186,10 @@ test("API: transições de status e conclusão com comissão travada", async () 
 
 test("API: venda de produto baixa o estoque, nunca negativo", async () => {
   const { req } = setup();
-  const pago = await req("/api/suporte/plano", { method: "POST", body: JSON.stringify({ plano: "pago" }) }, SUPORTE);
+  const pago = await req("/api/suporte/plano?tenant=default", { method: "POST", body: JSON.stringify({ plano: "pago" }) }, SUPORTE);
   assert.equal(pago.res.status, 200);
   const created = await req("/api/public/agendamentos", { method: "POST", body: BOOKING() });
-  const id = created.body.booking.id as number;
+  const id = agd(created.body.identifier).id as number;
   const tooMuch = await req(`/api/owner/agendamentos/${id}/produtos`, { method: "POST", body: JSON.stringify({ produto_id: 1, quantidade: 13, forma_pagamento: "pix" }) });
   assert.equal(tooMuch.res.status, 409);
   const ok = await req(`/api/owner/agendamentos/${id}/produtos`, { method: "POST", body: JSON.stringify({ produto_id: 1, quantidade: 2, forma_pagamento: "pix" }) });
@@ -196,7 +205,7 @@ test("API: caixa do dia soma serviços concluídos por forma de pagamento", asyn
   const { req } = setup();
   const date = nextWorkday();
   const created = await req("/api/public/agendamentos", { method: "POST", body: BOOKING({ data: date }) });
-  const id = created.body.booking.id as number;
+  const id = agd(created.body.identifier).id as number;
   await req(`/api/owner/agendamentos/${id}/status`, { method: "PATCH", body: JSON.stringify({ status: "confirmado" }) });
   const before = await req(`/api/owner/caixa?data=${date}`);
   assert.equal(before.body.total, 0);
