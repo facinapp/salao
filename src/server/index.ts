@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { bindDatabase, d1Database, type Database } from "./db.ts";
 import { ensureSeeded } from "./seed.ts";
-import { resolveTenantId } from "./lib/tenancy.ts";
+import { resolveTenantId, tenantInformadoInvalido } from "./lib/tenancy.ts";
 import { requireOwner, requireOwnerStrict } from "./lib/auth.ts";
 import { publicRoutes } from "./routes/public.ts";
 import { ownerRoutes } from "./routes/owner.ts";
@@ -42,7 +42,6 @@ const ABERTO = [
   "/api/auth/login",
   "/api/auth/cadastro",
   "/api/auth/google",
-  "/api/auth/google/cadastro",
   "/api/auth/recuperar",
   "/api/owner/login",
   "/api/owner/setup",
@@ -61,6 +60,9 @@ export function createApp(): Hono<Env> {
       bindDatabase(raw as Database);
     } else {
       bindDatabase(d1Database(c.env.DB));
+    }
+    if ((c.req.path || "").startsWith("/api/") && tenantInformadoInvalido(c as never)) {
+      return c.json({ error: "Endereço do salão inválido." }, 400);
     }
     c.set("tenantId", resolveTenantId(c as never));
     configurarThelinkpays(c.env as never);

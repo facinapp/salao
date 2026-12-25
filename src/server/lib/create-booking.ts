@@ -15,7 +15,7 @@ import { get, query, run } from "../db.ts";
 import { digitsOnly, isValidDateBR, isValidTimeBR, isValidPhoneBR, minutesToTime } from "../../shared/format.ts";
 import { nextBookingIdentifier } from "./identifiers.ts";
 import { getSettings, horarioDoDia, isFolga, pixDaLoja, nomeDaLoja, type Settings } from "./settings.ts";
-import { vagasOcupadas } from "./bookings.ts";
+import { vagasOcupadas, SQL_TEM_VAGA } from "./bookings.ts";
 import { calcularSinal } from "./retencao.ts";
 import { buildPixPayload } from "../core/pix.ts";
 import { podeMarcarAgendamento, registrarAgendamentoNaAgenda } from "./plg.ts";
@@ -38,11 +38,21 @@ export interface CreateBookingInput {
    * existe e não gasta crédito do pacote dele (a dona aplica no painel).
    */
   publico?: boolean;
+  /**
+   * Limite de quem agenda (agenda pública): chamado só depois que o pedido
+   * passou na validação (nome, telefone, serviço, dia, horário), para erro
+   * de formulário não contar. Devolve 0 (segue) ou os segundos de espera.
+   */
+  limite?: () => Promise<number>;
 }
 
 export interface CreateBookingResult {
   ok: boolean;
   error?: string;
+  /** Status HTTP sugerido para o erro (padrão 400). */
+  status?: number;
+  /** Segundos de espera quando o limite barrou (status 429). */
+  espera?: number;
   bookingId?: number;
   identifier?: string;
   clienteId?: number;
@@ -136,6 +146,10 @@ export async function createBooking(
   if (slot.getTime() - now.getTime() < antecedenciaMs) {
     return { ok: false, error: `Agende com pelo menos ${settings.antecedencia_minima_min} min de antecedência.` };
   }
+  if (input.limite) {
+    const espera = await input.limite();
+    if (espera > 0) return { ok: false, status: 429, espera };
+  }
 
   let cliente = await get<{ id: number; name: string }>(
     "SELECT id, name FROM clientes WHERE tenant_id = ? AND phone = ?",
@@ -164,6 +178,15 @@ export async function createBooking(
   let pacoteUsado: { id: number; creditos_restantes: number } | null = null;
   if (!listaEspera && !input.publico) {
     pacoteUsado = await pacoteComCredito(tenant, cliente.id, hojeISO);
+    // Debita antes de gravar, numa instrução que só vale com saldo: dois
+    // agendamentos ao mesmo tempo não gastam o mesmo último crédito.
+    if (pacoteUsado) {
+      const gasto = await run(
+        "UPDATE pacotes_clientes SET creditos_restantes = creditos_restantes - 1 WHERE id = ? AND tenant_id = ? AND creditos_restantes > 0",
+        [pacoteUsado.id, tenant],
+      );
+      if (!gasto.changes) pacoteUsado = null;
+    }
     if (pacoteUsado) {
       creditoOrigem = "pacote";
       total = 0;
@@ -182,21 +205,28 @@ export async function createBooking(
 
   const identifier = await nextBookingIdentifier();
   const status = listaEspera ? "lista_espera" : "agendado";
+  // Na agenda (não na espera), conferir a vaga e gravar é a mesma instrução:
+  // dois pedidos no mesmo instante não ocupam a última vaga os dois.
   const res = await run(
     `INSERT INTO agendamentos (tenant_id, identifier, cliente_id, servico_id, profissional_id, scheduled_date, start_time, end_time, status, origem, observacoes, termo_aceito, total, credito_origem, sinal_valor, sinal_status, sinal_pix)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`,
+     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?
+     WHERE ? = 'lista_espera' OR ${SQL_TEM_VAGA}`,
     [tenant, identifier, cliente.id, servico.id, profissional.id, input.data, input.hora, fimHora, status,
      input.origem ?? "agendamento_publico", (input.observacoes ?? "").trim(), total, creditoOrigem,
-     sinalValor, sinalStatus, sinalPix],
+     sinalValor, sinalStatus, sinalPix,
+     status, tenant, servico.id, profissional.id, input.data, input.hora, 0, servico.capacidade],
   );
+  if (!res.changes) {
+    if (pacoteUsado) {
+      await run(
+        "UPDATE pacotes_clientes SET creditos_restantes = creditos_restantes + 1 WHERE id = ? AND tenant_id = ?",
+        [pacoteUsado.id, tenant],
+      );
+    }
+    return { ok: false, status: 409, error: "Este horário acabou de ser ocupado. Escolha outro." };
+  }
   const bookingId = Number(res.lastInsertRowid);
   if (!listaEspera) await registrarAgendamentoNaAgenda(tenant, bookingId, now);
-  if (pacoteUsado) {
-    await run(
-      "UPDATE pacotes_clientes SET creditos_restantes = creditos_restantes - 1 WHERE id = ? AND tenant_id = ?",
-      [pacoteUsado.id, tenant],
-    );
-  }
   return {
     ok: true,
     bookingId,
@@ -218,10 +248,13 @@ export async function cancelBooking(tenant: string, bookingId: number): Promise<
     [bookingId, tenant],
   );
   if (!booking || booking.status === "concluido" || booking.status === "cancelado") return false;
-  await run(
-    "UPDATE agendamentos SET status = 'cancelado', updated_at = datetime('now') WHERE id = ? AND tenant_id = ?",
+  // Só o pedido que de fato cancelou devolve o crédito: dois cancelamentos
+  // ao mesmo tempo não devolvem duas vezes.
+  const cancelou = await run(
+    "UPDATE agendamentos SET status = 'cancelado', updated_at = datetime('now') WHERE id = ? AND tenant_id = ? AND status NOT IN ('concluido', 'cancelado')",
     [bookingId, tenant],
   );
+  if (!cancelou.changes) return false;
   if (booking.credito_origem === "pacote") {
     const pacote = await get<{ id: number }>(
       `SELECT id FROM pacotes_clientes WHERE tenant_id = ? AND cliente_id = ?

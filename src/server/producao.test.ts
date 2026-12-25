@@ -54,17 +54,17 @@ test("guarda: token de conta e PIN abrem a rota do dono; sem token ou de outro s
   // Sem o token da conta, ninguém cria o PIN de um salão cadastrado.
   const setupSemToken = await req("/api/owner/setup", {
     method: "POST",
-    body: JSON.stringify({ pin: "1234" }),
+    body: JSON.stringify({ pin: "123456" }),
   }, { "x-facin-tenant": dona.tenant });
-  assert.equal(setupSemToken.res.status, 401);
+  assert.equal(setupSemToken.res.status, 404);
   const setupPin = await req("/api/owner/setup", {
     method: "POST",
-    body: JSON.stringify({ pin: "1234" }),
+    body: JSON.stringify({ pin: "123456" }),
   }, dela);
   assert.equal(setupPin.res.status, 200);
   const pin = await req("/api/owner/login", {
     method: "POST",
-    body: JSON.stringify({ pin: "1234" }),
+    body: JSON.stringify({ pin: "123456" }),
   }, { "x-facin-tenant": dona.tenant });
   assert.equal(pin.res.status, 200);
   const comPin = await req("/api/owner/resumo", undefined, {
@@ -119,7 +119,7 @@ test("conta: recuperação de senha pede o PIN e a senha nova entra", async () =
   const { req } = setup();
   const dona = await criarConta(req, "dona@salao.com", "Beleza Luz");
   const dela = { authorization: `Bearer ${dona.token}`, "x-facin-tenant": dona.tenant };
-  const pinCriado = await req("/api/owner/setup", { method: "POST", body: JSON.stringify({ pin: "4321" }) }, dela);
+  const pinCriado = await req("/api/owner/setup", { method: "POST", body: JSON.stringify({ pin: "432198" }) }, dela);
   assert.equal(pinCriado.res.status, 200);
 
   const pinErrado = await req("/api/auth/recuperar", {
@@ -130,7 +130,7 @@ test("conta: recuperação de senha pede o PIN e a senha nova entra", async () =
 
   const ok = await req("/api/auth/recuperar", {
     method: "POST",
-    body: JSON.stringify({ email: "dona@salao.com", pin: "4321", senha: "nova123" }),
+    body: JSON.stringify({ email: "dona@salao.com", pin: "432198", senha: "nova123" }),
   });
   assert.equal(ok.res.status, 200);
   const antiga = await req("/api/auth/login", {

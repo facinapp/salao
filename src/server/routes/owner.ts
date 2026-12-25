@@ -13,12 +13,13 @@ import {
   requireOwner, requireOwnerStrict, setupOwnerPin, loginOwnerPin, ownerHasPin, criarPinDaConta,
   trocarPin, girarSegredo,
 } from "../lib/auth.ts";
+import { pedidoDoSuporte } from "../lib/suporte.ts";
 import { LIMITE_CONTA, LIMITE_IP, ipDoPedido, tentar, limparTentativas, mensagemBloqueio } from "../core/limite.ts";
 import { getSettings, nomeDaLoja } from "../lib/settings.ts";
 import { createBooking, cancelBooking, pacoteComCredito } from "../lib/create-booking.ts";
 import {
   getBooking, listBookingsForDate, caixaDoDia, caixaDoPeriodo, resumoDoDia,
-  canTransition, calcularComissao, promoverListaEspera, vagasOcupadas,
+  canTransition, calcularComissao, promoverListaEspera, vagasOcupadas, SQL_TEM_VAGA,
 } from "../lib/bookings.ts";
 import {
   lerPlano, planoPago, podeMarcarAgendamento, registrarAgendamentoNaAgenda, MSG_CAIXA_PERIODO, MSG_PRODUTOS,
@@ -41,8 +42,9 @@ async function guard(c: Parameters<typeof requireOwner>[0]) {
 
 /* ---------- PIN do dono ---------- */
 
-// Sem token, o setup só cria o primeiro PIN do piloto (`default`) numa
-// instalação nova. Um salão cadastrado só cria o PIN já logado na conta.
+// Logado na conta, o setup cria o primeiro PIN do salão (6 a 8 dígitos).
+// Sem token, só o suporte (header x-facin-suporte) cria o primeiro PIN do
+// piloto `default`; para qualquer outro pedido sem token, 404.
 ownerRoutes.post("/api/owner/setup", async (c) => {
   const tenant = tenantId(c);
   const body = await c.req.json().catch(() => null) as { pin?: string } | null;
@@ -52,14 +54,8 @@ ownerRoutes.post("/api/owner/setup", async (c) => {
     if (!result.ok) return c.json({ error: result.error }, result.status ?? 400);
     return c.json({ ok: true });
   }
-  if (await ownerHasPin(c, tenant)) {
-    return c.json({ error: "PIN já criado para este salão — entre com o PIN." }, 409);
-  }
-  const result = await setupOwnerPin(c, tenant, pin);
-  if (!result.ok) {
-    if (result.status === 409) return c.json({ error: "Entre com a conta do salão para criar o PIN." }, 401);
-    return c.json({ error: result.error }, result.status ?? 400);
-  }
+  const result = await setupOwnerPin(c, tenant, pin, pedidoDoSuporte(c as never));
+  if (!result.ok) return c.json({ error: result.error }, result.status ?? 400);
   return c.json({ ok: true });
 });
 
@@ -213,7 +209,7 @@ ownerRoutes.post("/api/owner/agendamentos", async (c) => {
     },
     (c.env ?? {}) as Record<string, unknown>,
   );
-  if (!result.ok) return c.json({ error: result.error }, 400);
+  if (!result.ok) return c.json({ error: result.error }, (result.status === 409 ? 409 : 400));
   const settings = await getSettings(tenant);
   const shopName = await nomeDaLoja(tenant, settings, c.env as Record<string, unknown> | undefined);
   const apt = await carregarAgendamentoFila(tenant, result.bookingId!);
@@ -253,12 +249,21 @@ ownerRoutes.patch("/api/owner/agendamentos/:id/status", async (c) => {
     );
     const ocupadas = await vagasOcupadas(tenant, booking.servico_id, booking.profissional_id, booking.scheduled_date, booking.start_time);
     if (ocupadas >= (servico?.capacidade ?? 0)) return c.json({ error: "Sem vaga neste horário." }, 409);
-    const permitido = await podeMarcarAgendamento(tenant);
-    if (!permitido.ok) return c.json({ error: permitido.error }, 403);
-    await run(
-      "UPDATE agendamentos SET status = 'agendado', updated_at = datetime('now') WHERE id = ? AND tenant_id = ?",
-      [id, tenant],
+    // Já contado no mês (voltou para a espera e sai de novo): não conta de
+    // novo nem esbarra no teto que ele mesmo ajudou a encher.
+    const jaContado = await get<{ agendamento_id: number }>(
+      "SELECT agendamento_id FROM uso_mensal_item WHERE tenant_id = ? AND agendamento_id = ?", [tenant, id],
     );
+    if (!jaContado) {
+      const permitido = await podeMarcarAgendamento(tenant);
+      if (!permitido.ok) return c.json({ error: permitido.error }, 403);
+    }
+    const saiu = await run(
+      `UPDATE agendamentos SET status = 'agendado', updated_at = datetime('now')
+       WHERE id = ? AND tenant_id = ? AND status = 'lista_espera' AND ${SQL_TEM_VAGA}`,
+      [id, tenant, tenant, booking.servico_id, booking.profissional_id, booking.scheduled_date, booking.start_time, id, servico?.capacidade ?? 0],
+    );
+    if (!saiu.changes) return c.json({ error: "Sem vaga neste horário." }, 409);
     await registrarAgendamentoNaAgenda(tenant, id);
   } else if (to === "cancelado") {
     await cancelBooking(tenant, id);
@@ -307,13 +312,27 @@ ownerRoutes.post("/api/owner/agendamentos/:id/usar-pacote", async (c) => {
   }
   const pacote = await pacoteComCredito(tenant, booking.cliente_id, todayISO());
   if (!pacote) return c.json({ error: "Este cliente não tem pacote com crédito." }, 409);
+  // Primeiro marca o agendamento, numa instrução que só vale uma vez (dois
+  // cliques ao mesmo tempo: só um passa); depois debita, só com saldo.
+  const marcado = await run(
+    `UPDATE agendamentos SET credito_origem = 'pacote', updated_at = datetime('now')
+     WHERE id = ? AND tenant_id = ? AND credito_origem <> 'pacote' AND status NOT IN ('cancelado', 'concluido', 'lista_espera')`,
+    [id, tenant],
+  );
+  if (!marcado.changes) return c.json({ error: "Este agendamento já usa crédito de pacote." }, 400);
   const gasto = await run(
     "UPDATE pacotes_clientes SET creditos_restantes = creditos_restantes - 1 WHERE id = ? AND tenant_id = ? AND creditos_restantes > 0",
     [pacote.id, tenant],
   );
-  if (!gasto.changes) return c.json({ error: "Este cliente não tem pacote com crédito." }, 409);
+  if (!gasto.changes) {
+    await run(
+      "UPDATE agendamentos SET credito_origem = ?, updated_at = datetime('now') WHERE id = ? AND tenant_id = ?",
+      [booking.credito_origem, id, tenant],
+    );
+    return c.json({ error: "Este cliente não tem pacote com crédito." }, 409);
+  }
   await run(
-    "UPDATE agendamentos SET credito_origem = 'pacote', total = 0, sinal_valor = 0, sinal_status = 'isento', sinal_pix = '', updated_at = datetime('now') WHERE id = ? AND tenant_id = ?",
+    "UPDATE agendamentos SET total = 0, sinal_valor = 0, sinal_status = 'isento', sinal_pix = '', updated_at = datetime('now') WHERE id = ? AND tenant_id = ?",
     [id, tenant],
   );
   return c.json({ ok: true, booking: await getBooking(tenant, id) });

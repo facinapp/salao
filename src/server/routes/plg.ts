@@ -6,6 +6,7 @@ import { Hono } from "hono";
 import { get } from "../db.ts";
 import { tenantId } from "../lib/tenancy.ts";
 import { requireOwner } from "../lib/auth.ts";
+import { segredoDoSuporte, pedidoDoSuporte } from "../lib/suporte.ts";
 import { isValidDateBR } from "../../shared/format.ts";
 import {
   definirPlanoManual, estadoPlano, MSG_RELATORIO, planoPago, relatorioPeriodo, lerPlano,
@@ -18,15 +19,6 @@ plgRoutes.get("/api/owner/plano", async (c) => {
   return c.json(await estadoPlano(tenantId(c)));
 });
 
-/** Comparação em tempo constante para o segredo do suporte. */
-function segredoConfere(esperado: string, recebido: string): boolean {
-  const a = new TextEncoder().encode(esperado);
-  const b = new TextEncoder().encode(recebido);
-  let diff = a.length ^ b.length;
-  for (let i = 0; i < Math.max(a.length, b.length); i++) diff |= (a[i] ?? 0) ^ (b[i] ?? 0);
-  return diff === 0;
-}
-
 /**
  * Ativação manual do plano pelo suporte do facin (nunca pelo dono).
  * Protegida pelo segredo FACIN_SUPORTE_TOKEN no header `x-facin-suporte`;
@@ -34,10 +26,8 @@ function segredoConfere(esperado: string, recebido: string): boolean {
  * O salão vem de `?tenant=` ou `x-facin-tenant` e tem de existir.
  */
 plgRoutes.post("/api/suporte/plano", async (c) => {
-  const segredo = (c.env as Record<string, unknown> | undefined)?.FACIN_SUPORTE_TOKEN;
-  const esperado = typeof segredo === "string" ? segredo : "";
-  if (!esperado) return c.json({ error: "A ativação manual do plano não está ligada neste ambiente." }, 503);
-  if (!segredoConfere(esperado, c.req.header("x-facin-suporte") ?? "")) {
+  if (!segredoDoSuporte(c as never)) return c.json({ error: "A ativação manual do plano não está ligada neste ambiente." }, 503);
+  if (!pedidoDoSuporte(c as never)) {
     return c.json({ error: "Acesso do suporte inválido." }, 401);
   }
   // O salão tem de vir explícito: sem ele, o tenantId cairia no `default`.

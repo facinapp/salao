@@ -8,21 +8,29 @@
  * Regras (revisão de segurança):
  *  - Salão que não existe (sem linha em `tenants`, fora o piloto `default`)
  *    responde 404 antes de ler plano ou criar qualquer linha.
- *  - Agendar: no máximo 10 por hora por IP e salão (LIMITE_PUBLICO). Não há
- *    teto por salão inteiro: ele deixaria qualquer um trancar a agenda.
+ *  - Agendar: no máximo 30 por hora por IP e salão (LIMITE_PUBLICO, chave
+ *    `pub:<salão>:<ip>`), contados só depois que o pedido passou na
+ *    validação (erro de formulário não conta). IPv6 conta pelo bloco /64.
+ *    Não há teto por salão inteiro: ele deixaria qualquer um trancar a agenda.
  *  - Consultar, cancelar e remarcar pedem o código do agendamento E o
- *    telefone, com 10 tentativas por IP em 15 min (LIMITE_CONSULTA). Só o
- *    telefone não lista nada. A resposta traz só data, hora, serviço,
+ *    telefone, com 20 tentativas por IP e salão em 15 min (LIMITE_CONSULTA,
+ *    chave `consulta:<salão>:<ip>`). Só o código novo, com final aleatório
+ *    (`AGD-N-XXXXXX`), vale aqui: o antigo (`AGD-N`) é sequencial e dava
+ *    para chutar o do vizinho; quem tem um código antigo fala com o salão.
+ *    Só o telefone não lista nada. A resposta traz só data, hora, serviço,
  *    profissional e status.
  */
 import { Hono } from "hono";
 import { get, query, run } from "../db.ts";
 import { tenantId, DEFAULT_TENANT } from "../lib/tenancy.ts";
-import { LIMITE_PUBLICO, LIMITE_CONSULTA, ipDoPedido, tentar, mensagemBloqueio } from "../core/limite.ts";
+import { LIMITE_PUBLICO, LIMITE_CONSULTA, tentar, mensagemBloqueio } from "../core/limite.ts";
+import { ipParaLimite } from "../lib/ip.ts";
+import { codigoPublicoValido } from "../lib/identifiers.ts";
 import { getSettings, horarioDoDia, isFolga, fichaDoTenant, nomeDaLoja, pixDaLoja } from "../lib/settings.ts";
 import { mostrarMarca } from "../lib/plg.ts";
 import { createBooking, cancelBooking, isPastDateTime } from "../lib/create-booking.ts";
-import { getBookingByIdentifier, vagasOcupadas, promoverListaEspera, type BookingRow } from "../lib/bookings.ts";
+import { getBookingByIdentifier, vagasOcupadas, promoverListaEspera, SQL_TEM_VAGA, type BookingRow } from "../lib/bookings.ts";
+import { podeMarcarAgendamento, registrarAgendamentoNaAgenda } from "../lib/plg.ts";
 import { carregarAgendamentoFila, gerarFilaParaAgendamento, limparFilaPendente } from "../lib/lembretes.ts";
 import { digitsOnly, isValidPhoneBR, isValidDateBR, isValidTimeBR, minutesToTime } from "../../shared/format.ts";
 import { ensureSeeded } from "../seed.ts";
@@ -62,12 +70,15 @@ async function agendamentoDoCliente(
   c: Parameters<typeof tenantId>[0] & { json: (b: unknown, s: number) => Response },
   tenant: string, identifier: string, telefoneBruto: string,
 ): Promise<{ booking: BookingRow } | { resposta: Response }> {
-  const espera = await tentar([[`consulta:${ipDoPedido(c as never)}`, LIMITE_CONSULTA]]);
+  const espera = await tentar([[`consulta:${tenant}:${ipParaLimite(c as never)}`, LIMITE_CONSULTA]]);
   if (espera > 0) return { resposta: c.json({ error: mensagemBloqueio(espera) }, 429) };
   const telefone = digitsOnly(telefoneBruto);
   if (!isValidPhoneBR(telefone)) return { resposta: c.json({ error: "Informe o telefone com DDD." }, 400) };
   const codigo = String(identifier ?? "").trim().toUpperCase();
   if (!codigo) return { resposta: c.json({ error: "Informe o código do agendamento." }, 400) };
+  if (!codigoPublicoValido(codigo)) {
+    return { resposta: c.json({ error: "Este código não vale mais aqui. Para consultar, cancelar ou remarcar este horário, fale com o salão.", codigo_antigo: true }, 400) };
+  }
   const booking = await getBookingByIdentifier(tenant, codigo);
   if (!booking || booking.cliente_phone !== telefone) {
     return { resposta: c.json({ error: "Agendamento não encontrado." }, 404) };
@@ -183,8 +194,6 @@ publicRoutes.get("/api/public/disponibilidade", async (c) => {
 publicRoutes.post("/api/public/agendamentos", async (c) => {
   await ensureSeeded();
   const tenant = tenantId(c);
-  const espera = await tentar([[`pub:${tenant}:${ipDoPedido(c)}`, LIMITE_PUBLICO]]);
-  if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
   const body = await c.req.json().catch(() => null) as {
     nome?: string; telefone?: string; email?: string; servico_id?: number;
     profissional_id?: number; data?: string; hora?: string; observacoes?: string;
@@ -223,10 +232,15 @@ publicRoutes.post("/api/public/agendamentos", async (c) => {
       termoAceito: body.termo_aceito === true,
       origem: "agendamento_publico",
       publico: true,
+      // Conta só pedido válido, logo antes de gravar.
+      limite: () => tentar([[`pub:${tenant}:${ipParaLimite(c)}`, LIMITE_PUBLICO]]),
     },
     (c.env ?? {}) as Record<string, unknown>,
   );
-  if (!result.ok) return c.json({ error: result.error }, 400);
+  if (!result.ok) {
+    if (result.status === 429) return c.json({ error: mensagemBloqueio(result.espera ?? 60) }, 429);
+    return c.json({ error: result.error }, result.status === 409 ? 409 : 400);
+  }
   const settings = await getSettings(tenant);
   const shopName = await nomeDaLoja(tenant, settings, c.env as Record<string, unknown> | undefined);
   const apt = await carregarAgendamentoFila(tenant, result.bookingId!);
@@ -321,11 +335,25 @@ publicRoutes.post("/api/public/agendamentos/:id/remarcar", async (c) => {
   }
   const ocupadas = await vagasOcupadas(tenant, booking.servico_id, profissionalId, novaData, hora);
   if (ocupadas >= servico.capacidade) return c.json({ error: "Sem vaga neste horário." }, 409);
+  // Da lista de espera para um horário livre: entra na agenda, então vale o
+  // teto do grátis e conta no mês, como um agendamento novo.
+  const saiDaEspera = booking.status === "lista_espera";
+  if (saiDaEspera) {
+    const permitido = await podeMarcarAgendamento(tenant);
+    if (!permitido.ok) return c.json({ error: permitido.error }, 403);
+  }
   const old = { servico_id: booking.servico_id, profissional_id: booking.profissional_id, date: booking.scheduled_date, time: booking.start_time };
-  await run(
-    "UPDATE agendamentos SET scheduled_date = ?, start_time = ?, end_time = ?, profissional_id = ?, updated_at = datetime('now') WHERE id = ? AND tenant_id = ?",
-    [novaData, hora, fimHora, profissionalId, booking.id, tenant],
+  // Conferir a vaga e mudar o horário numa instrução só (dois pedidos ao
+  // mesmo tempo não pegam a última vaga os dois).
+  const mudou = await run(
+    `UPDATE agendamentos SET scheduled_date = ?, start_time = ?, end_time = ?, profissional_id = ?,
+       status = CASE WHEN status = 'lista_espera' THEN 'agendado' ELSE status END, updated_at = datetime('now')
+     WHERE id = ? AND tenant_id = ? AND status NOT IN ('concluido', 'cancelado') AND ${SQL_TEM_VAGA}`,
+    [novaData, hora, fimHora, profissionalId, booking.id, tenant,
+     tenant, booking.servico_id, profissionalId, novaData, hora, booking.id, servico.capacidade],
   );
+  if (!mudou.changes) return c.json({ error: "Sem vaga neste horário." }, 409);
+  if (saiDaEspera) await registrarAgendamentoNaAgenda(tenant, booking.id);
   await limparFilaPendente(tenant, booking.id);
   const apt = await carregarAgendamentoFila(tenant, booking.id);
   if (apt) await gerarFilaParaAgendamento(tenant, await nomeDaLoja(tenant, settings, c.env as Record<string, unknown> | undefined), apt, settings.lembrete_janelas);

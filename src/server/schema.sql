@@ -25,6 +25,13 @@ CREATE TABLE IF NOT EXISTS tenants (
   slug_trocado_em TEXT NOT NULL DEFAULT '',
   created_at TEXT DEFAULT (datetime('now'))
 );
+-- Endereço antigo depois da troca: fica reservado para sempre (cartão,
+-- Instagram e QR já divulgados não podem abrir o salão de outra pessoa).
+CREATE TABLE IF NOT EXISTS slugs_antigos (
+  slug TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  trocado_em TEXT NOT NULL DEFAULT (datetime('now'))
+);
 CREATE TABLE IF NOT EXISTS tenant_contas (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   tenant_id TEXT NOT NULL,

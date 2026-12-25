@@ -46,6 +46,22 @@ export function resolveTenantId(c: {
   return DEFAULT_TENANT;
 }
 
+/**
+ * O pedido trouxe `?tenant=` ou `x-facin-tenant` fora do padrão (maiúscula,
+ * espaço, símbolo)? Antes ele caía em silêncio no `default`: `?tenant=SUP`
+ * no suporte marcava o piloto como pago. Quem chama responde 400.
+ */
+export function tenantInformadoInvalido(c: {
+  req?: { header?: (name: string) => string | undefined; query?: (name: string) => string | undefined | null };
+}): boolean {
+  let q: string | undefined | null;
+  try { q = c.req?.query?.("tenant"); } catch { q = undefined; }
+  if (typeof q === "string" && q !== "" && !TENANT_RE.test(q)) return true;
+  const h = c.req?.header?.("x-facin-tenant");
+  if (typeof h === "string" && h !== "" && !TENANT_RE.test(h)) return true;
+  return false;
+}
+
 /** Atalho usado dentro dos handlers: o tenant do pedido atual. */
 export function tenantId(c: Parameters<typeof resolveTenantId>[0]): string {
   return resolveTenantId(c);

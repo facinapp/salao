@@ -15,7 +15,7 @@
  * este tenant no claim.
  */
 import { get, query, run } from "../db.ts";
-import { signOwnerToken, verifyOwnerToken, hashPin, verifyPin, hashLegado, isValidPin, generateJwtSecret } from "../core/cripto.ts";
+import { signOwnerToken, verifyOwnerToken, hashPin, verifyPin, hashLegado, isValidPin, isValidPinNovo, generateJwtSecret } from "../core/cripto.ts";
 import { tenantId, DEFAULT_TENANT } from "./tenancy.ts";
 
 export interface OwnerClaims {
@@ -23,7 +23,9 @@ export interface OwnerClaims {
   iss?: string;
 }
 
-export { isValidPin };
+export { isValidPin, isValidPinNovo };
+
+const MSG_PIN_NOVO = "PIN inválido. Use de 6 a 8 dígitos.";
 
 interface OwnerAuthRow {
   pin_hash: string;
@@ -46,32 +48,34 @@ export async function ownerHasPin(_c: unknown, tenant: string): Promise<boolean>
 }
 
 /**
- * Primeiro PIN do tenant piloto (`default`), só numa instalação nova, quando
- * ainda não existe nenhuma linha em `owner_auth`. Salões de verdade nascem no
- * cadastro já com a linha criada, então nunca passam por aqui, e ninguém
- * "reserva" ou toma um salão criando um PIN para ele.
+ * Primeiro PIN do tenant piloto (`default`), e só pelo suporte (header
+ * `x-facin-suporte` com o FACIN_SUPORTE_TOKEN do Worker). Antes, numa
+ * instalação sem nenhuma linha em `owner_auth`, o primeiro visitante criava o
+ * PIN do piloto e ficava com ele. Salões de verdade nascem no cadastro já com
+ * a linha criada, então nunca passam por aqui, e ninguém "reserva" ou toma
+ * um salão criando um PIN para ele. Nunca sobrescreve um acesso existente.
  */
-export async function podeCriarPrimeiroPin(tenant: string): Promise<boolean> {
-  if (tenant !== DEFAULT_TENANT) return false;
-  const any = await get<{ count: number }>("SELECT COUNT(*) as count FROM owner_auth").catch(() => null);
-  return (any?.count ?? 0) === 0;
+export async function podeCriarPrimeiroPin(tenant: string, peloSuporte: boolean): Promise<boolean> {
+  return tenant === DEFAULT_TENANT && peloSuporte;
 }
 
 /**
  * Cria o PIN do dono do piloto. `status` 404 quando o tenant não pode criar
- * PIN por aqui, 409 quando já existe acesso, 400 quando o PIN é inválido.
- * Nunca sobrescreve uma linha existente de `owner_auth`.
+ * PIN por aqui (inclusive o `default` sem o segredo do suporte), 409 quando
+ * já existe acesso, 400 quando o PIN é inválido. Nunca sobrescreve uma linha
+ * existente de `owner_auth`.
  */
 export async function setupOwnerPin(
   _c: unknown,
   tenant: string,
   pin: string,
+  peloSuporte = false,
 ): Promise<{ ok: boolean; status?: 400 | 404 | 409; error?: string }> {
-  if (await getOwnerAuth(tenant)) return { ok: false, status: 409, error: "O acesso deste salão já está criado — entre com o PIN ou com a conta." };
-  if (!(await podeCriarPrimeiroPin(tenant))) {
+  if (!(await podeCriarPrimeiroPin(tenant, peloSuporte))) {
     return { ok: false, status: 404, error: "Salão não encontrado. Para criar o seu, faça o cadastro com e-mail e senha." };
   }
-  if (!isValidPin(pin)) return { ok: false, status: 400, error: "PIN inválido. Use de 4 a 8 dígitos." };
+  if (await getOwnerAuth(tenant)) return { ok: false, status: 409, error: "O acesso deste salão já está criado — entre com o PIN ou com a conta." };
+  if (!isValidPinNovo(pin)) return { ok: false, status: 400, error: MSG_PIN_NOVO };
   const res = await run(
     "INSERT OR IGNORE INTO owner_auth (tenant_id, pin_hash, jwt_secret) VALUES (?, ?, ?)",
     [tenant, await hashPin(pin), generateJwtSecret()],
@@ -132,14 +136,15 @@ export async function requireOwnerStrict(
 
 /**
  * PIN de um salão que entrou pela conta (e-mail/Google): só com o token do
- * dono, e só quando ainda não há PIN. Trocar um PIN existente fica com o
- * suporte.
+ * dono, e só quando ainda não há PIN. PIN novo tem de 6 a 8 dígitos (o de
+ * 4 cai por tentativa e erro); os antigos de 4 continuam entrando no login.
+ * Trocar um PIN existente pede o PIN atual ou a senha (`trocarPin`).
  */
 export async function criarPinDaConta(
   tenant: string,
   pin: string,
 ): Promise<{ ok: boolean; status?: 400 | 409; error?: string }> {
-  if (!isValidPin(pin)) return { ok: false, status: 400, error: "PIN inválido. Use de 4 a 8 dígitos." };
+  if (!isValidPinNovo(pin)) return { ok: false, status: 400, error: MSG_PIN_NOVO };
   const res = await run(
     "UPDATE owner_auth SET pin_hash = ?, updated_at = datetime('now') WHERE tenant_id = ? AND pin_hash = ''",
     [await hashPin(pin), tenant],
@@ -173,7 +178,7 @@ export async function trocarPin(
   credencial: { pinAtual?: string; senha?: string },
   pinNovo: string,
 ): Promise<{ ok: boolean; status?: 400 | 401 | 404; error?: string }> {
-  if (pinNovo !== "" && !isValidPin(pinNovo)) return { ok: false, status: 400, error: "PIN inválido. Use de 4 a 8 dígitos." };
+  if (pinNovo !== "" && !isValidPinNovo(pinNovo)) return { ok: false, status: 400, error: MSG_PIN_NOVO };
   const row = await getOwnerAuth(tenant);
   if (!row) return { ok: false, status: 404, error: "Salão não encontrado." };
   let confere = false;

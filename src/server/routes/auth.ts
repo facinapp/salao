@@ -80,6 +80,8 @@ const TABELAS_DO_TENANT = [
  */
 export async function enderecoEmUso(slug: string): Promise<{ emUso: boolean; soLinhaSolta: boolean }> {
   if (await get("SELECT tenant_id FROM tenants WHERE tenant_id = ?", [slug])) return { emUso: true, soLinhaSolta: false };
+  // Endereço antigo de um salão que trocou: reservado para sempre.
+  if (await get("SELECT slug FROM slugs_antigos WHERE slug = ?", [slug])) return { emUso: true, soLinhaSolta: false };
   let solta = false;
   for (const tabela of TABELAS_DO_TENANT) {
     const row = await get<{ n: number }>(`SELECT COUNT(*) as n FROM ${tabela} WHERE tenant_id = ?`, [slug]);
@@ -148,8 +150,6 @@ async function criarSalaoDaConta(
 }
 
 authRoutes.post("/api/auth/cadastro", async (c) => {
-  const espera = await tentar([[`comecar:${ipDoPedido(c)}`, LIMITE_CADASTRO]]);
-  if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
   const body = await c.req.json().catch(() => null) as {
     email?: string; senha?: string; nome?: string; nome_salao?: string;
   } | null;
@@ -163,6 +163,10 @@ authRoutes.post("/api/auth/cadastro", async (c) => {
     "SELECT email FROM tenant_contas WHERE email = ?", [email],
   ).catch(() => null);
   if (dupe) return c.json({ error: "Este e-mail já tem conta." }, 409);
+  // Conta só o cadastro que vai ser criado: erro de digitação e e-mail
+  // repetido não gastam o limite de quem está atrás do mesmo IP.
+  const espera = await tentar([[`comecar:${ipDoPedido(c)}`, LIMITE_CADASTRO]]);
+  if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
   const tenant = await criarSalaoDaConta(email, nomeEstudio, await hashPin(senha), "");
   if (!tenant) return c.json({ error: "Este e-mail já tem conta." }, 409);
   const token = await issueToken(tenant);
@@ -179,7 +183,9 @@ authRoutes.post("/api/auth/recuperar", async (c) => {
   if (!EMAIL_RE.test(email) || !isValidPin(pin) || senha.length < 6) {
     return c.json({ error: "Informe o e-mail, o PIN do salão e uma senha com pelo menos 6 caracteres." }, 400);
   }
-  const chaveConta = `senha:${email}`;
+  // Chave própria (`recuperar:`), não a do login por senha: errar aqui não
+  // tranca o login da dona com a senha. O PIN conta em `pin:<tenant>` abaixo.
+  const chaveConta = `recuperar:${email}`;
   const espera = await tentar([[chaveConta, LIMITE_CONTA], [`ip:${ipDoPedido(c)}`, LIMITE_IP]]);
   if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
   const falhou = () => c.json({ error: "Não foi possível criar a senha nova. Confira o e-mail e o PIN." }, 401);
@@ -201,6 +207,7 @@ authRoutes.post("/api/auth/recuperar", async (c) => {
   if (!(await verifyPin(pin, row.pin_hash))) return falhou();
   await limparTentativas(chaveConta);
   await limparTentativas(chavePin);
+  await limparTentativas(`senha:${email}`);
   await run("UPDATE tenant_contas SET senha_hash = ? WHERE email = ?", [await hashPin(senha), email]);
   // Senha nova derruba toda sessão aberta (inclusive a de quem usou o PIN antes).
   const token = await girarSegredo(conta.tenant_id);
@@ -244,11 +251,19 @@ authRoutes.post("/api/auth/google", async (c) => {
     if (!token) return c.json({ error: "O acesso deste salão está incompleto. Fale com o suporte." }, 409);
     return c.json({ ok: true, token, tenant });
   };
-  // 1. A conta já ligada a ESTE Google.
-  const ligada = await get<{ tenant_id: string }>(
-    "SELECT tenant_id FROM tenant_contas WHERE google_sub = ? AND google_sub <> ''", [claims.sub],
+  // 1. A conta já ligada a ESTE Google, e só se o e-mail confirmado pelo
+  // Google for o da conta: um `google_sub` gravado pelo código antigo (que
+  // não conferia o token) pode ser de quem plantou o próprio Google na conta
+  // da vítima. E-mail diferente → 409, sem token.
+  const ligada = await get<{ tenant_id: string; email: string }>(
+    "SELECT tenant_id, email FROM tenant_contas WHERE google_sub = ? AND google_sub <> ''", [claims.sub],
   ).catch(() => null);
-  if (ligada) return entrar(ligada.tenant_id);
+  if (ligada) {
+    if (String(ligada.email ?? "").trim().toLowerCase() !== email) {
+      return c.json({ error: "Esta conta Google não é a do salão. Entre com o e-mail e a senha ou fale com o suporte." }, 409);
+    }
+    return entrar(ligada.tenant_id);
+  }
   // 2. O e-mail já tem conta e não está ligado a este Google.
   const porEmail = await get<{ tenant_id: string; senha_hash: string; google_sub: string | null }>(
     "SELECT tenant_id, senha_hash, google_sub FROM tenant_contas WHERE email = ?", [email],
@@ -287,6 +302,9 @@ authRoutes.post("/api/auth/google", async (c) => {
  * O endereço novo tem de estar livre em TODAS as tabelas (enderecoEmUso):
  * salão antigo sem linha em `tenants` também está em uso (409). Nada do
  * endereço de destino é apagado, exceto a linha solta de plano grátis.
+ * O endereço antigo fica em `slugs_antigos` para sempre: nenhum cadastro ou
+ * troca o pega, e as rotas públicas nele respondem 404 (sem linha em
+ * `tenants`), sem criar nada.
  */
 authRoutes.post("/api/auth/slug", async (c) => {
   const tenant = tenantId(c);
@@ -316,7 +334,24 @@ authRoutes.post("/api/auth/slug", async (c) => {
   const uso = await enderecoEmUso(slug);
   if (uso.emUso) return c.json({ error: "Este endereço já está em uso." }, 409);
   if (uso.soLinhaSolta) await apagarLinhaSolta(slug);
-  await run("UPDATE tenants SET tenant_id = ?, slug_trocado_em = datetime('now') WHERE tenant_id = ?", [slug, tenant]);
+  // Reserva o endereço antigo ANTES de soltá-lo: nenhum cadastro pega o
+  // endereço no meio da troca. Duas trocas ao mesmo tempo do mesmo salão:
+  // só a primeira grava a reserva; a outra para aqui (409) e não divide as
+  // tabelas entre dois endereços.
+  const reserva = await run(
+    "INSERT OR IGNORE INTO slugs_antigos (slug, tenant_id) VALUES (?, ?)", [tenant, slug],
+  );
+  if (!reserva.changes) return c.json({ error: "O endereço já está sendo trocado. Recarregue a página." }, 409);
+  // Troca condicional: só o pedido que muda a linha de `tenants` (ainda não
+  // trocada, endereço novo livre pela chave primária) move o resto.
+  const trocou = await run(
+    "UPDATE OR IGNORE tenants SET tenant_id = ?, slug_trocado_em = datetime('now') WHERE tenant_id = ? AND slug_trocado_em = ''",
+    [slug, tenant],
+  ).catch(() => ({ changes: 0 }));
+  if (!trocou.changes) {
+    await run("DELETE FROM slugs_antigos WHERE slug = ? AND tenant_id = ?", [tenant, slug]);
+    return c.json({ error: "Este endereço já está em uso." }, 409);
+  }
   for (const table of TABELAS_DO_TENANT) {
     await run(`UPDATE ${table} SET tenant_id = ? WHERE tenant_id = ?`, [slug, tenant]);
   }

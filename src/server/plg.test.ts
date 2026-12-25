@@ -89,13 +89,13 @@ test("plg: lista de espera não conta; promoção no pago conta uma vez; grátis
   assert.equal(plano.body.usados, 1);
   assert.equal(plano.body.mostrarMarca, true);
 
-  const cancel = await req("/api/public/agendamentos/AGD-1/cancelar", {
+  const cancel = await req(`/api/public/agendamentos/${primeira.body.identifier}/cancelar`, {
     method: "POST",
     body: JSON.stringify({ telefone: "(81) 98888-001" }),
   });
   assert.equal(cancel.res.status, 200);
   const parada = await req(`/api/owner/agendamentos?data=${date}`);
-  const espera = parada.body.agendamentos.find((b: { identifier: string }) => b.identifier === "AGD-2");
+  const espera = parada.body.agendamentos.find((b: { identifier: string }) => b.identifier === segunda.body.identifier);
   assert.equal(espera.status, "lista_espera");
   const ainda = await req("/api/owner/plano");
   assert.equal(ainda.body.usados, 1);
@@ -111,7 +111,7 @@ test("plg: lista de espera não conta; promoção no pago conta uma vez; grátis
     body: JSON.stringify({ status: "cancelado" }),
   });
   const depois = await req(`/api/owner/agendamentos?data=${date}`);
-  const promovida = depois.body.agendamentos.find((b: { identifier: string }) => b.identifier === "AGD-2");
+  const promovida = depois.body.agendamentos.find((b: { identifier: string }) => b.identifier === segunda.body.identifier);
   assert.equal(promovida.status, "agendado");
   const contado = await req("/api/owner/plano");
   assert.equal(contado.body.plano, "pago");

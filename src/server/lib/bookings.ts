@@ -280,6 +280,18 @@ export async function vagasOcupadas(
 }
 
 /**
+ * Pedaço de SQL que só deixa a instrução valer se o horário ainda tem vaga:
+ * `(SELECT COUNT(*) ...) < capacidade`. Vai no WHERE do INSERT ... SELECT
+ * ou do UPDATE, então conferir e gravar é uma instrução só: dois pedidos ao
+ * mesmo tempo não passam os dois pela última vaga. Parâmetros, nesta ordem:
+ * tenant, servico_id, profissional_id, data, hora, id a ignorar (0 = nenhum),
+ * capacidade.
+ */
+export const SQL_TEM_VAGA = `(SELECT COUNT(*) FROM agendamentos
+   WHERE tenant_id = ? AND servico_id = ? AND profissional_id = ? AND scheduled_date = ? AND start_time = ?
+     AND status IN ('agendado', 'confirmado', 'concluido') AND id <> ?) < ?`;
+
+/**
  * Promove o primeiro da lista de espera quando uma vaga abre (cancelamento
  * ou conclusão que libera lugar). Devolve o agendamento promovido, ou null.
  */
@@ -300,10 +312,12 @@ export async function promoverListaEspera(
     [tenant, servicoId, profissionalId, dateISO, startTime],
   );
   if (!proximo) return null;
-  await run(
-    "UPDATE agendamentos SET status = 'agendado', updated_at = datetime('now') WHERE id = ? AND tenant_id = ?",
-    [proximo.id, tenant],
+  const promovido = await run(
+    `UPDATE agendamentos SET status = 'agendado', updated_at = datetime('now')
+     WHERE id = ? AND tenant_id = ? AND status = 'lista_espera' AND ${SQL_TEM_VAGA}`,
+    [proximo.id, tenant, tenant, servicoId, profissionalId, dateISO, startTime, proximo.id, capacidade],
   );
+  if (!promovido.changes) return null;
   await registrarAgendamentoNaAgenda(tenant, proximo.id);
   return { ...proximo, status: "agendado" };
 }
