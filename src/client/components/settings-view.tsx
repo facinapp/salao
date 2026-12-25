@@ -270,7 +270,7 @@ function PinCard() {
           onInput={(e) => setCredencial((e.target as HTMLInputElement).value)}
         />
       </Campo>
-      <Campo id="pin-novo" rotulo="PIN novo (4 a 8 números)">
+      <Campo id="pin-novo" rotulo="PIN novo (6 a 8 números)">
         <input id="pin-novo" class="field" type="password" inputMode="numeric" maxLength={8} value={pin} onInput={(e) => setPin((e.target as HTMLInputElement).value)} />
       </Campo>
       <button type="button" class="btn-secondary" style={{ marginTop: 16 }} disabled={salvando || !credencial} onClick={trocar}>
