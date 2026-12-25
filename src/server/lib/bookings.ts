@@ -72,9 +72,9 @@ const BOOKING_SELECT = `
   SELECT b.*, c.name as cliente_name, c.phone as cliente_phone,
          s.name as servico_name, st.name as profissional_name
   FROM agendamentos b
-  LEFT JOIN clientes c ON c.id = b.cliente_id
-  LEFT JOIN servicos s ON s.id = b.servico_id
-  LEFT JOIN profissionais st ON st.id = b.profissional_id
+  LEFT JOIN clientes c ON c.id = b.cliente_id AND c.tenant_id = b.tenant_id
+  LEFT JOIN servicos s ON s.id = b.servico_id AND s.tenant_id = b.tenant_id
+  LEFT JOIN profissionais st ON st.id = b.profissional_id AND st.tenant_id = b.tenant_id
 `;
 
 export async function getBooking(tenant: string, id: number): Promise<BookingRow | null> {
@@ -121,7 +121,7 @@ export interface CaixaRow {
 export async function caixaDoDia(tenant: string, dateISO: string): Promise<CaixaRow> {
   const concluidos = await query<{ total: number; forma_pagamento: string; profissional_id: number; profissional_name: string; comissao_valor: number }>(
     `SELECT b.total, b.forma_pagamento, b.profissional_id, COALESCE(st.name, '') as profissional_name, b.comissao_valor
-     FROM agendamentos b LEFT JOIN profissionais st ON st.id = b.profissional_id
+     FROM agendamentos b LEFT JOIN profissionais st ON st.id = b.profissional_id AND st.tenant_id = b.tenant_id
      WHERE b.tenant_id = ? AND b.scheduled_date = ? AND b.status = 'concluido'`,
     [tenant, dateISO],
   );
@@ -280,6 +280,18 @@ export async function vagasOcupadas(
 }
 
 /**
+ * Pedaço de SQL que só deixa a instrução valer se o horário ainda tem vaga:
+ * `(SELECT COUNT(*) ...) < capacidade`. Vai no WHERE do INSERT ... SELECT
+ * ou do UPDATE, então conferir e gravar é uma instrução só: dois pedidos ao
+ * mesmo tempo não passam os dois pela última vaga. Parâmetros, nesta ordem:
+ * tenant, servico_id, profissional_id, data, hora, id a ignorar (0 = nenhum),
+ * capacidade.
+ */
+export const SQL_TEM_VAGA = `(SELECT COUNT(*) FROM agendamentos
+   WHERE tenant_id = ? AND servico_id = ? AND profissional_id = ? AND scheduled_date = ? AND start_time = ?
+     AND status IN ('agendado', 'confirmado', 'concluido') AND id <> ?) < ?`;
+
+/**
  * Promove o primeiro da lista de espera quando uma vaga abre (cancelamento
  * ou conclusão que libera lugar). Devolve o agendamento promovido, ou null.
  */
@@ -300,10 +312,12 @@ export async function promoverListaEspera(
     [tenant, servicoId, profissionalId, dateISO, startTime],
   );
   if (!proximo) return null;
-  await run(
-    "UPDATE agendamentos SET status = 'agendado', updated_at = datetime('now') WHERE id = ? AND tenant_id = ?",
-    [proximo.id, tenant],
+  const promovido = await run(
+    `UPDATE agendamentos SET status = 'agendado', updated_at = datetime('now')
+     WHERE id = ? AND tenant_id = ? AND status = 'lista_espera' AND ${SQL_TEM_VAGA}`,
+    [proximo.id, tenant, tenant, servicoId, profissionalId, dateISO, startTime, proximo.id, capacidade],
   );
+  if (!promovido.changes) return null;
   await registrarAgendamentoNaAgenda(tenant, proximo.id);
   return { ...proximo, status: "agendado" };
 }

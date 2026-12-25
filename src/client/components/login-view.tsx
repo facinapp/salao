@@ -13,7 +13,6 @@ export function LoginView(props: { onLogin: (tenant: string) => void }) {
   const [senha, setSenha] = useState("");
   const [novaSenha, setNovaSenha] = useState("");
   const [cadastro, setCadastro] = useState(false);
-  const [criarPin, setCriarPin] = useState(false);
   const [erro, setErro] = useState("");
   const [ok, setOk] = useState("");
   const [carregando, setCarregando] = useState(false);
@@ -29,15 +28,14 @@ export function LoginView(props: { onLogin: (tenant: string) => void }) {
     setOk("");
     setCarregando(true);
     try {
-      if (criarPin) await api("POST", "/api/owner/setup", { pin });
       const d = await api<{ token: string; tenant: string }>("POST", "/api/owner/login", { pin });
       setToken(d.token, d.tenant);
       props.onLogin(d.tenant);
     } catch (e) {
       const msg = mensagemDeErro(e);
       if (msg.includes("Nenhum PIN criado")) {
-        setCriarPin(true);
-        setErro("Crie o PIN do salão, de 4 a 8 dígitos. Só na primeira vez.");
+        // PIN novo só se cria logado na conta (Ajustes); o do piloto, pelo suporte.
+        setErro("Este salão ainda não tem PIN. Entre com o e-mail e a senha e crie o PIN em Ajustes.");
       } else {
         setErro(msg);
       }
@@ -115,7 +113,7 @@ export function LoginView(props: { onLogin: (tenant: string) => void }) {
 
       {modo === "pin" && (
         <div style={{ marginTop: 16 }}>
-          <Campo id="pin" rotulo={criarPin ? "Crie o PIN de acesso" : "PIN do salão"}>
+          <Campo id="pin" rotulo="PIN do salão">
             <input
               id="pin"
               class="field"
@@ -137,7 +135,7 @@ export function LoginView(props: { onLogin: (tenant: string) => void }) {
             <button type="button" class="btn-secondary" onClick={() => setPin((p) => p.slice(0, -1))}>Apagar</button>
           </div>
           <button type="button" class="btn-primary" style={{ marginTop: 16 }} disabled={carregando || pin.length < 4} onClick={entrarPin}>
-            {carregando ? "Entrando..." : criarPin ? "Criar PIN e entrar" : "Entrar com o PIN"}
+            {carregando ? "Entrando..." : "Entrar com o PIN"}
           </button>
           <p class="subtitulo" style={{ marginTop: 12 }}>O PIN abre este salão no celular, sem e-mail.</p>
         </div>

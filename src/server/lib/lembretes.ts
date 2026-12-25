@@ -88,9 +88,9 @@ export async function carregarAgendamentoFila(tenant: string, agendamentoId: num
             COALESCE(al.nao_receber_whatsapp, 0) as nao_receber_whatsapp,
             COALESCE(au.name, '') as servico_names
      FROM agendamentos a
-     LEFT JOIN clientes al ON al.id = a.cliente_id
-     LEFT JOIN profissionais p ON p.id = a.profissional_id
-     LEFT JOIN servicos au ON au.id = a.servico_id
+     LEFT JOIN clientes al ON al.id = a.cliente_id AND al.tenant_id = a.tenant_id
+     LEFT JOIN profissionais p ON p.id = a.profissional_id AND p.tenant_id = a.tenant_id
+     LEFT JOIN servicos au ON au.id = a.servico_id AND au.tenant_id = a.tenant_id
      WHERE a.id = ? AND a.tenant_id = ?`,
     [agendamentoId, tenant],
   );
@@ -173,8 +173,8 @@ export async function listarFila(tenant: string): Promise<FilaItem[]> {
             a.identifier, a.cliente_id, a.scheduled_date, a.start_time,
             al.name as cliente_name, al.phone as cliente_phone
      FROM lembretes_fila f
-     JOIN agendamentos a ON a.id = f.agendamento_id
-     LEFT JOIN clientes al ON al.id = a.cliente_id
+     JOIN agendamentos a ON a.id = f.agendamento_id AND a.tenant_id = f.tenant_id
+     LEFT JOIN clientes al ON al.id = a.cliente_id AND al.tenant_id = a.tenant_id
      WHERE f.tenant_id = ? AND f.status IN ('pendente', 'enviado')
      ORDER BY f.enviar_apos ASC, f.id ASC`,
     [tenant],

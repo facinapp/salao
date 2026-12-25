@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createApp } from "./index.ts";
 import { makeTestDb } from "./test-db.ts";
+import { comoDono } from "./test-helpers.ts";
 import { bindDatabase } from "./db.ts";
 import { mesSaoPaulo, registrarAgendamentoNaAgenda, estadoPlano, PLG } from "./lib/plg.ts";
 
@@ -15,12 +16,24 @@ function nextWorkday(): string {
   return isoOf(d);
 }
 
+/** O plano pago vem do suporte (ou do thelinkpays), nunca do dono. */
+const SUPORTE = { "x-facin-suporte": "suporte-teste" };
+
+
+// A resposta pública traz só o mínimo do agendamento (sem id interno nem
+// cliente): os testes leem o id direto no banco.
+let bancoAtual: { prepare(sql: string): { get(...p: unknown[]): unknown } } | null = null;
+function agd(identifier: string): { id: number; cliente_id: number } {
+  return bancoAtual!.prepare("SELECT id, cliente_id FROM agendamentos WHERE identifier = ?").get(identifier) as { id: number; cliente_id: number };
+}
+
 function setup() {
   const { db, sqlite } = makeTestDb();
+  bancoAtual = sqlite;
   const app = createApp();
-  const env = { DB: db as never };
+  const env = { DB: db as never, FACIN_SUPORTE_TOKEN: "suporte-teste" };
   const req = async (path: string, init?: RequestInit, headers?: Record<string, string>) => {
-    const res = await app.request(path, { ...init, headers: { "content-type": "application/json", ...(headers ?? {}) } }, env);
+    const res = await app.request(path, { ...init, headers: { "content-type": "application/json", ...(await comoDono(sqlite, path, headers ?? {})) } }, env);
     const body = await res.json().catch(() => ({}));
     return { res, body: body as Record<string, any> };
   };
@@ -76,29 +89,29 @@ test("plg: lista de espera não conta; promoção no pago conta uma vez; grátis
   assert.equal(plano.body.usados, 1);
   assert.equal(plano.body.mostrarMarca, true);
 
-  const cancel = await req("/api/public/agendamentos/AGD-1/cancelar", {
+  const cancel = await req(`/api/public/agendamentos/${primeira.body.identifier}/cancelar`, {
     method: "POST",
     body: JSON.stringify({ telefone: "(81) 98888-001" }),
   });
   assert.equal(cancel.res.status, 200);
   const parada = await req(`/api/owner/agendamentos?data=${date}`);
-  const espera = parada.body.agendamentos.find((b: { identifier: string }) => b.identifier === "AGD-2");
+  const espera = parada.body.agendamentos.find((b: { identifier: string }) => b.identifier === segunda.body.identifier);
   assert.equal(espera.status, "lista_espera");
   const ainda = await req("/api/owner/plano");
   assert.equal(ainda.body.usados, 1);
 
-  const pago = await req("/api/owner/plano", { method: "POST", body: JSON.stringify({ plano: "pago" }) });
+  const pago = await req("/api/suporte/plano?tenant=default", { method: "POST", body: JSON.stringify({ plano: "pago" }) }, SUPORTE);
   assert.equal(pago.res.status, 200);
   assert.equal(pago.body.mostrarMarca, false);
   const ocupa = await req("/api/public/agendamentos", { method: "POST", body: marcar(date, "08:00", 3) });
   assert.equal(ocupa.res.status, 201);
   assert.equal(ocupa.body.lista_espera, false);
-  await req(`/api/owner/agendamentos/${ocupa.body.booking.id}/status`, {
+  await req(`/api/owner/agendamentos/${agd(ocupa.body.identifier).id}/status`, {
     method: "PATCH",
     body: JSON.stringify({ status: "cancelado" }),
   });
   const depois = await req(`/api/owner/agendamentos?data=${date}`);
-  const promovida = depois.body.agendamentos.find((b: { identifier: string }) => b.identifier === "AGD-2");
+  const promovida = depois.body.agendamentos.find((b: { identifier: string }) => b.identifier === segunda.body.identifier);
   assert.equal(promovida.status, "agendado");
   const contado = await req("/api/owner/plano");
   assert.equal(contado.body.plano, "pago");
@@ -142,7 +155,7 @@ test("plg: teto abre 72h sem bloquear; depois bloqueia só horário novo; pago n
   const leitura = await req("/api/owner/agendamentos");
   assert.equal(leitura.res.status, 200);
   assert.ok(leitura.body.agendamentos.length >= 1);
-  const id = primeiro.body.booking.id as number;
+  const id = agd(primeiro.body.identifier).id as number;
   const confirma = await req(`/api/owner/agendamentos/${id}/status`, {
     method: "PATCH",
     body: JSON.stringify({ status: "confirmado" }),
@@ -163,7 +176,7 @@ test("plg: teto abre 72h sem bloquear; depois bloqueia só horário novo; pago n
   assert.equal(outro.body.bloqueiaNovo, false);
   assert.equal(outro.body.plano, "gratis");
 
-  const pago = await req("/api/owner/plano", { method: "POST", body: JSON.stringify({ plano: "pago", usuarios_extras: 2, unidades_extras: 1 }) });
+  const pago = await req("/api/suporte/plano?tenant=default", { method: "POST", body: JSON.stringify({ plano: "pago", usuarios_extras: 2, unidades_extras: 1 }) }, SUPORTE);
   assert.equal(pago.body.plano, "pago");
   assert.equal(pago.body.teto, null);
   assert.equal(pago.body.bloqueiaNovo, false);
@@ -180,7 +193,7 @@ test("plg: teto abre 72h sem bloquear; depois bloqueia só horário novo; pago n
   assert.equal(relPago.body.disponivel, true);
   const periodo = await req(`/api/owner/caixa?de=${date}&ate=${date}`);
   assert.equal(periodo.res.status, 200);
-  const venda = await req(`/api/owner/agendamentos/${acima.body.booking.id}/produtos`, {
+  const venda = await req(`/api/owner/agendamentos/${agd(acima.body.identifier).id}/produtos`, {
     method: "POST",
     body: JSON.stringify({ produto_id: 1, quantidade: 1, forma_pagamento: "pix" }),
   }, { "x-facin-tenant": "outro-salao" });

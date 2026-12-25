@@ -45,10 +45,11 @@ export function App() {
   const [nome, setNome] = useState("");
 
   useEffect(() => {
-    api<{ hasPin: boolean; accessConfigured?: boolean }>("GET", "/api/owner/status")
-      .then((s) => {
+    // Sem token não há painel: não existe mais modo piloto aberto.
+    api<{ hasPin: boolean }>("GET", "/api/owner/status")
+      .then(() => {
         const token = getToken();
-        if (token || (!s.hasPin && !s.accessConfigured)) setLogado(true);
+        if (token) setLogado(true);
         setChecando(false);
       })
       .catch(() => setChecando(false));

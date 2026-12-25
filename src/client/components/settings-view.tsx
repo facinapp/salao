@@ -1,6 +1,6 @@
 /** Ajustes do salão: nome, endereço, horários, lembretes e sinal. */
 import { useState } from "preact/hooks";
-import { api, mensagemDeErro } from "../api";
+import { api, getTenant, mensagemDeErro, setToken } from "../api";
 import { useAsync } from "../lib/use-async";
 import { Aviso, Campo, ErrorState, Screen, Skeleton } from "./ui/states";
 
@@ -21,6 +21,9 @@ interface Settings {
   retorno_dias: number;
   sinal_tipo: string;
   sinal_valor: number;
+  pix_chave: string;
+  pix_nome: string;
+  pix_cidade: string;
   dias_semana: string[];
 }
 
@@ -183,11 +186,96 @@ export function SettingsView() {
             </Campo>
           )}
 
+          <h2 style={{ fontSize: 18, margin: "24px 0 12px" }}>Pix do salão</h2>
+          <p class="subtitulo">O sinal cai nesta chave. Sem chave, a agenda não mostra Pix.</p>
+          <Campo id="cfg-pix-chave" rotulo="Chave Pix (CPF/CNPJ só números, celular com +55, e-mail ou chave aleatória)">
+            <input
+              id="cfg-pix-chave" class="field" autoComplete="off" maxLength={77}
+              value={settings.pix_chave ?? ""}
+              onInput={(e) => atualizar({ ...settings, pix_chave: (e.target as HTMLInputElement).value })}
+            />
+          </Campo>
+          <Campo id="cfg-pix-nome" rotulo="Nome de quem recebe">
+            <input
+              id="cfg-pix-nome" class="field" maxLength={25}
+              value={settings.pix_nome ?? ""}
+              onInput={(e) => atualizar({ ...settings, pix_nome: (e.target as HTMLInputElement).value })}
+            />
+          </Campo>
+          <Campo id="cfg-pix-cidade" rotulo="Cidade">
+            <input
+              id="cfg-pix-cidade" class="field" maxLength={15}
+              value={settings.pix_cidade ?? ""}
+              onInput={(e) => atualizar({ ...settings, pix_cidade: (e.target as HTMLInputElement).value })}
+            />
+          </Campo>
+
           <button type="button" class="btn-primary" style={{ marginTop: 24 }} disabled={salvando} onClick={salvar}>
             {salvando ? "Salvando..." : "Salvar ajustes"}
           </button>
         </div>
       )}
+      <PinCard />
     </Screen>
+  );
+}
+
+/**
+ * Trocar ou tirar o PIN do salão. Pede o PIN atual ou a senha da conta: com
+ * a senha dá para tirar um PIN que a dona não lembra de ter criado. Depois
+ * da troca, todas as outras sessões abertas saem.
+ */
+function PinCard() {
+  const [credencial, setCredencial] = useState("");
+  const [usarSenha, setUsarSenha] = useState(false);
+  const [pin, setPin] = useState("");
+  const [aviso, setAviso] = useState("");
+  const [salvando, setSalvando] = useState(false);
+
+  async function trocar() {
+    setSalvando(true);
+    setAviso("");
+    try {
+      const r = await api<{ token: string; tenant: string }>("POST", "/api/owner/pin", {
+        ...(usarSenha ? { senha: credencial } : { pin_atual: credencial }),
+        pin,
+      });
+      setToken(r.token, r.tenant ?? getTenant() ?? undefined);
+      setCredencial("");
+      setPin("");
+      setAviso(pin ? "PIN trocado. As outras sessões abertas saíram." : "PIN tirado. As outras sessões abertas saíram.");
+    } catch (e) {
+      setAviso(mensagemDeErro(e));
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  return (
+    <div class="card" style={{ marginTop: 24 }}>
+      <p style={{ margin: 0, fontWeight: 700 }}>PIN do salão</p>
+      <p style={{ margin: "6px 0 0", color: "#57534C", fontSize: 14 }}>
+        Para trocar, informe o PIN atual. Não lembra dele? Use a senha da conta. Deixe o PIN novo em branco para tirar o PIN.
+      </p>
+      {aviso && <Aviso texto={aviso} />}
+      <label style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 12 }}>
+        <input type="checkbox" checked={usarSenha} onChange={(e) => setUsarSenha((e.target as HTMLInputElement).checked)} />
+        Confirmar com a senha da conta
+      </label>
+      <Campo id="pin-credencial" rotulo={usarSenha ? "Senha da conta" : "PIN atual"}>
+        <input
+          id="pin-credencial" class="field" type="password"
+          inputMode={usarSenha ? "text" : "numeric"}
+          value={credencial}
+          onInput={(e) => setCredencial((e.target as HTMLInputElement).value)}
+        />
+      </Campo>
+      <Campo id="pin-novo" rotulo="PIN novo (6 a 8 números)">
+        <input id="pin-novo" class="field" type="password" inputMode="numeric" maxLength={8} value={pin} onInput={(e) => setPin((e.target as HTMLInputElement).value)} />
+      </Campo>
+      <button type="button" class="btn-secondary" style={{ marginTop: 16 }} disabled={salvando || !credencial} onClick={trocar}>
+        {salvando ? "Salvando..." : pin ? "Trocar o PIN" : "Tirar o PIN"}
+      </button>
+    </div>
   );
 }

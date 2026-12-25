@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { bindDatabase, d1Database, type Database } from "./db.ts";
 import { ensureSeeded } from "./seed.ts";
-import { resolveTenantId } from "./lib/tenancy.ts";
+import { resolveTenantId, tenantInformadoInvalido } from "./lib/tenancy.ts";
 import { requireOwner, requireOwnerStrict } from "./lib/auth.ts";
 import { publicRoutes } from "./routes/public.ts";
 import { ownerRoutes } from "./routes/owner.ts";
@@ -25,10 +25,12 @@ export type Env = {
     FACIN_PIX_NOME?: string;
     FACIN_PIX_CIDADE?: string;
     FACIN_WHATSAPP?: string;
-    FACIN_OWNER_PIN?: string;
-    FACIN_JWT_SECRET?: string;
-    CF_ACCESS_TEAM_DOMAIN?: string;
-    CF_ACCESS_AUD?: string;
+    /** Client ID do Google (login com Google). Sem ele, as rotas do Google respondem 503. */
+    GOOGLE_CLIENT_ID?: string;
+    /** Segredo do suporte para ativar o plano manualmente (/api/suporte/plano). */
+    FACIN_SUPORTE_TOKEN?: string;
+    THELINKPAYS_URL?: string;
+    THELINKPAYS_SECRET?: string;
   };
   Variables: {
     tenantId: string;
@@ -40,13 +42,11 @@ const ABERTO = [
   "/api/auth/login",
   "/api/auth/cadastro",
   "/api/auth/google",
-  "/api/auth/google/cadastro",
-  "/api/auth/access/token",
-  "/api/auth/access/cadastro",
   "/api/auth/recuperar",
   "/api/owner/login",
   "/api/owner/setup",
   "/api/owner/status",
+  "/api/suporte/plano",
 ];
 
 export function createApp(): Hono<Env> {
@@ -61,6 +61,9 @@ export function createApp(): Hono<Env> {
     } else {
       bindDatabase(d1Database(c.env.DB));
     }
+    if ((c.req.path || "").startsWith("/api/") && tenantInformadoInvalido(c as never)) {
+      return c.json({ error: "Endereço do salão inválido." }, 400);
+    }
     c.set("tenantId", resolveTenantId(c as never));
     configurarThelinkpays(c.env as never);
     await ensureSeeded();
@@ -68,12 +71,11 @@ export function createApp(): Hono<Env> {
     await next();
   });
 
-  // Guarda do dono: TUDO em /api/* exige login do dono, EXCETO a agenda
-  // pública, o status e as entradas de login/cadastro/recuperação.
-  // /api/owner/* aceita o JWT do Access OU o token da conta/PIN do
-  // tenant. Com o Access configurado, sem credencial válida, 401.
-  // As demais rotas do dono usam requireOwner. A landing, a /agendar, a
-  // /p/<slug> e a /privacidade NUNCA passam por aqui.
+  // Guarda do dono: TUDO em /api/* exige o token do dono do tenant do
+  // pedido, EXCETO a agenda pública, o status e as entradas de
+  // login/cadastro/recuperação (e o suporte, que tem segredo próprio).
+  // Não há modo aberto: sem token válido, 401, mesmo sem PIN criado.
+  // A landing, a /agendar, a /p/<slug> e a /privacidade NUNCA passam por aqui.
   app.use("/api/*", async (c, next) => {
     const path: string = c.req.path || "";
     if (path.startsWith("/api/public/") || ABERTO.includes(path)) {

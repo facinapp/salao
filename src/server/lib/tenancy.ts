@@ -15,12 +15,11 @@
  *   4. variável de ambiente `FACIN_TENANT_ID` (um tenant por deploy);
  *   5. `default` — o tenant do piloto, dono único.
  *
- * Fase 1: o painel do dono é aberto (modo piloto, sem PIN — como a
- * barbearia pré-Fase 2). O `?tenant=` / header NÃO abrem dados do dono
- * sozinhos nas fases com auth: as rotas do dono passam a exigir token, e
- * o token carrega o tenant. O que o parâmetro alcança sem token são só as
- * rotas públicas (servicos, preços, horários), que já são públicas por
- * natureza.
+ * O `?tenant=` / header NÃO abrem dados do dono sozinhos: as rotas do
+ * dono exigem token, e o token carrega o tenant e é assinado com o segredo
+ * desse tenant (lib/auth.ts). Não existe modo aberto. O que o parâmetro
+ * alcança sem token são só as rotas públicas (servicos, preços, horários),
+ * que já são públicas por natureza.
  */
 
 export const DEFAULT_TENANT = "default";
@@ -45,6 +44,22 @@ export function resolveTenantId(c: {
   const fromEnv = c.env?.FACIN_TENANT_ID;
   if (typeof fromEnv === "string" && TENANT_RE.test(fromEnv)) return fromEnv;
   return DEFAULT_TENANT;
+}
+
+/**
+ * O pedido trouxe `?tenant=` ou `x-facin-tenant` fora do padrão (maiúscula,
+ * espaço, símbolo)? Antes ele caía em silêncio no `default`: `?tenant=SUP`
+ * no suporte marcava o piloto como pago. Quem chama responde 400.
+ */
+export function tenantInformadoInvalido(c: {
+  req?: { header?: (name: string) => string | undefined; query?: (name: string) => string | undefined | null };
+}): boolean {
+  let q: string | undefined | null;
+  try { q = c.req?.query?.("tenant"); } catch { q = undefined; }
+  if (typeof q === "string" && q !== "" && !TENANT_RE.test(q)) return true;
+  const h = c.req?.header?.("x-facin-tenant");
+  if (typeof h === "string" && h !== "" && !TENANT_RE.test(h)) return true;
+  return false;
 }
 
 /** Atalho usado dentro dos handlers: o tenant do pedido atual. */
@@ -76,6 +91,9 @@ export function slugifyTenant(nome: string): string {
   return slug;
 }
 
+/** Endereços que não viram salão (confundem com rotas, o piloto ou o suporte). */
+const RESERVADOS = new Set(["default", "api", "admin", "app", "www", "suporte", "painel", "agendar", "privacidade", "p", "facin"]);
+
 export function isValidTenantSlug(slug: string): boolean {
-  return TENANT_RE.test(slug ?? "") && slug !== "default";
+  return TENANT_RE.test(slug ?? "") && !RESERVADOS.has(slug);
 }
