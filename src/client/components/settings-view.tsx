@@ -1,6 +1,6 @@
 /** Ajustes do salão: nome, endereço, horários, lembretes e sinal. */
 import { useState } from "preact/hooks";
-import { api, mensagemDeErro } from "../api";
+import { api, getTenant, mensagemDeErro, setToken } from "../api";
 import { useAsync } from "../lib/use-async";
 import { Aviso, Campo, ErrorState, Screen, Skeleton } from "./ui/states";
 
@@ -215,6 +215,67 @@ export function SettingsView() {
           </button>
         </div>
       )}
+      <PinCard />
     </Screen>
+  );
+}
+
+/**
+ * Trocar ou tirar o PIN do salão. Pede o PIN atual ou a senha da conta: com
+ * a senha dá para tirar um PIN que a dona não lembra de ter criado. Depois
+ * da troca, todas as outras sessões abertas saem.
+ */
+function PinCard() {
+  const [credencial, setCredencial] = useState("");
+  const [usarSenha, setUsarSenha] = useState(false);
+  const [pin, setPin] = useState("");
+  const [aviso, setAviso] = useState("");
+  const [salvando, setSalvando] = useState(false);
+
+  async function trocar() {
+    setSalvando(true);
+    setAviso("");
+    try {
+      const r = await api<{ token: string; tenant: string }>("POST", "/api/owner/pin", {
+        ...(usarSenha ? { senha: credencial } : { pin_atual: credencial }),
+        pin,
+      });
+      setToken(r.token, r.tenant ?? getTenant() ?? undefined);
+      setCredencial("");
+      setPin("");
+      setAviso(pin ? "PIN trocado. As outras sessões abertas saíram." : "PIN tirado. As outras sessões abertas saíram.");
+    } catch (e) {
+      setAviso(mensagemDeErro(e));
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  return (
+    <div class="card" style={{ marginTop: 24 }}>
+      <p style={{ margin: 0, fontWeight: 700 }}>PIN do salão</p>
+      <p style={{ margin: "6px 0 0", color: "#57534C", fontSize: 14 }}>
+        Para trocar, informe o PIN atual. Não lembra dele? Use a senha da conta. Deixe o PIN novo em branco para tirar o PIN.
+      </p>
+      {aviso && <Aviso texto={aviso} />}
+      <label style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 12 }}>
+        <input type="checkbox" checked={usarSenha} onChange={(e) => setUsarSenha((e.target as HTMLInputElement).checked)} />
+        Confirmar com a senha da conta
+      </label>
+      <Campo id="pin-credencial" rotulo={usarSenha ? "Senha da conta" : "PIN atual"}>
+        <input
+          id="pin-credencial" class="field" type="password"
+          inputMode={usarSenha ? "text" : "numeric"}
+          value={credencial}
+          onInput={(e) => setCredencial((e.target as HTMLInputElement).value)}
+        />
+      </Campo>
+      <Campo id="pin-novo" rotulo="PIN novo (4 a 8 números)">
+        <input id="pin-novo" class="field" type="password" inputMode="numeric" maxLength={8} value={pin} onInput={(e) => setPin((e.target as HTMLInputElement).value)} />
+      </Campo>
+      <button type="button" class="btn-secondary" style={{ marginTop: 16 }} disabled={salvando || !credencial} onClick={trocar}>
+        {salvando ? "Salvando..." : pin ? "Trocar o PIN" : "Tirar o PIN"}
+      </button>
+    </div>
   );
 }

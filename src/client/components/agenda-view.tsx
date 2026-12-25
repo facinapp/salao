@@ -68,6 +68,19 @@ export function AgendaView() {
     }
   }
 
+  // A agenda pública não gasta crédito de pacote sozinha: a dona aplica aqui.
+  async function usarPacote() {
+    if (!aberto) return;
+    setAviso("");
+    try {
+      await api("POST", `/api/owner/agendamentos/${aberto.id}/usar-pacote`);
+      setAberto(null);
+      carga.recarregar();
+    } catch (e) {
+      setAviso(mensagemDeErro(e));
+    }
+  }
+
   const lista = carga.data?.agendamentos ?? [];
 
   return (
@@ -151,6 +164,9 @@ export function AgendaView() {
           <div class="acoes">
             {aberto.status === "agendado" && <button type="button" class="btn-secondary" onClick={() => mudar("confirmado")}>Confirmar</button>}
             {aberto.status === "confirmado" && <button type="button" class="btn-primary" onClick={() => mudar("concluido", "pix")}>Concluir no Pix</button>}
+            {(aberto.status === "agendado" || aberto.status === "confirmado") && aberto.credito_origem !== "pacote" && (
+              <button type="button" class="btn-secondary" onClick={usarPacote}>Usar crédito do pacote</button>
+            )}
             {(aberto.status === "agendado" || aberto.status === "confirmado" || aberto.status === "lista_espera") && (
               <button type="button" class="btn-secondary" onClick={() => mudar("cancelado")}>Cancelar</button>
             )}
