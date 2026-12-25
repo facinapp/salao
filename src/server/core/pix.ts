@@ -35,7 +35,7 @@ export function buildPixPayload(opts: {
 }): string {
   const gui = emv("00", "br.gov.bcb.pix") + emv("01", opts.chave);
   const parts = [
-    emv("00", "02"),
+    emv("00", "01"), // Payload Format Indicator: sempre "01" (manual do BR Code, BCB)
     emv("26", gui),
     emv("52", "0000"),
     emv("53", "986"),
@@ -54,7 +54,7 @@ export function buildPixPayload(opts: {
 
 /** Recomputa o CRC e confere o formato mínimo de um BR Code. */
 export function validatePixPayload(payload: string): boolean {
-  if (!payload.startsWith("000202") || payload.length < 20) return false;
+  if (!payload.startsWith("000201") || payload.length < 20) return false;
   const body = payload.slice(0, -4);
   return payload.slice(-4) === crc16ccitt(body);
 }
